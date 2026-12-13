@@ -76,7 +76,7 @@ export const ScriptScreen: React.FC<Props> = (p) => {
       {SLOW[state.busy || ''] ? <Working key={state.busy} label={SLOW[state.busy!]} /> : working && <p role="status" className="meta">Working…</p>}
       <Tabs label="Script" tabs={TABS} value={tab} onChange={setTab}>
         <VoiceoverTimeline key={'timeline-' + screenKey} open={tab === 'timeline'} project={project} script={state.script} pkg={state.pkg}
-          onScript={() => setTab('script')} onPublish={video => { setHandoff({ key: screenKey, video }); setTab('publish'); }} />
+          onScript={() => setTab('script')} onCutChange={() => setHandoff(undefined)} onPublish={video => { setHandoff({ key: screenKey, video }); setTab('publish'); }} />
         <PublishPanel key={screenKey} open={tab === 'publish'} imported={handoff?.key === screenKey ? handoff.video : undefined}
           project={project} script={state.script} onExport={() => setExporting(true)} />
         {editingCut ? null : tab === 'plan' ? (

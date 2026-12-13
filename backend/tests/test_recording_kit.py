@@ -242,3 +242,50 @@ async def test_widescreen_recording_kit_renders_narration(client, db_session, tm
                            capture_output=True, text=True, check=True)
     v, a = json.loads(probe.stdout)["streams"]
     assert (v["width"], v["height"], v["nb_frames"], a["codec_name"]) == (1920, 1080, "266", "aac")
+
+
+@pytest.mark.parametrize("cut", ['{}', '[]', '[[1,29]]', '[[true,30]]', '[[1,30.0]]',
+                                  '[[1,null],[1,30]]', '[[3,null]]'])
+def test_edited_cut_rejects_bad_order_or_timing(cut):
+    package, content = _package()
+    with pytest.raises(recording_kit.KitError):
+        recording_kit.make_plan(package, content, 1, None, cut=cut)
+
+
+def test_edits_keep_sources_and_review_attached_to_original_scene():
+    package, content = _package()
+    package["shots"][1]["citations"] = [{"id": "S2", "found": True}]
+    content["acts"][0]["beats"][0]["support"] = {"verdict": "contradicted"}
+    plan = recording_kit.make_plan(package, content, 1, None, cut='[[2,93]]')
+    assert plan["credits_start"] == 93
+    assert [s["id"] for s in plan["sources"]] == ["S2"]
+    with pytest.raises(recording_kit.KitError, match="shots before exporting: 1"):
+        recording_kit.make_plan(package, content, 1, None, cut='[[2,93],[1,null]]')
+
+
+@pytest.mark.asyncio
+async def test_edited_video_renders_in_new_order_and_uses_only_the_uploaded_take(client, db_session, tmp_path):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg and ffprobe required")
+    route = await _project(client, db_session, tmp_path)
+    result = await client.post(route, params={"format": "long", "cut": "[[2,90],[1,60]]"},
+                               files={"1": ("take.wav", _wav(2.25), "audio/wav")})
+    assert result.status_code == 200, result.text[:200]
+    with zipfile.ZipFile(io.BytesIO(result.content)) as archive:
+        read = archive.read("recording-script.txt").decode()
+        assert "00:00:00.000–00:00:03.000 · Shot 2" in read
+        assert "00:00:03.000–00:00:05.267 · Shot 1" in read
+        assert "No voiceover was added for these scenes: 2" in read
+        captions = archive.read("caption-guide.srt").decode()
+        assert "00:00:03,000 --> 00:00:05,250" in captions
+        assert "Read the second line." not in captions
+        video = tmp_path / "reordered.mp4"
+        video.write_bytes(archive.read("narrated-long.mp4"))
+    decoded = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-map", "0:a", "-f", "s16le", "pipe:1"],
+                             capture_output=True, check=True).stdout
+    import struct
+    def peak(lo, hi):
+        return max(abs(s) for s, in struct.iter_unpack("<h", decoded[round(lo * 48_000)*2:round(hi * 48_000)*2]))
+    assert peak(0.1, 2.9) < 5
+    assert peak(3.1, 4.9) > 1000
+    assert peak(5.4, 10.2) < 5

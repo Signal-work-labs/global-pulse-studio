@@ -1809,8 +1809,11 @@ async def _read_voiceover(request: Request, plan) -> dict[int, bytes] | None:
         raise HTTPException(status_code=code, detail=exc.message) from exc
     try:
         entries = form.multi_items()
-        if len(entries) != len(expected) or {key for key, _ in entries} != expected:
-            raise HTTPException(status_code=422, detail="Add exactly one recording for each selected shot.")
+        keys = {key for key, _ in entries}
+        if (not keys or len(keys) != len(entries) or keys - expected
+                or (not plan["edited"] and keys != expected)):
+            raise HTTPException(status_code=422, detail="Add recordings only for scenes in this cut." if plan["edited"]
+                                else "Add exactly one recording for each selected shot.")
         takes = {}
         for key, upload in entries:
             if not isinstance(upload, FormUpload) or not upload.size:
@@ -1832,6 +1835,7 @@ async def download_recording_kit(
     first_shot: int = Query(1, ge=1),
     last_shot: Optional[int] = Query(None, ge=1),
     format: recording_kit.KitFormat = Query("short"),
+    cut: Optional[str] = Query(None, max_length=1600),
     db: AsyncSession = Depends(get_db),
 ):
     """Create a portrait Short or landscape video. Takes are not stored on the project."""
@@ -1839,7 +1843,7 @@ async def download_recording_kit(
     language, filename = project.language or "en", f"{project.working_slug}-youtube-kit.zip"
     package = production.build_production_package(project.script, assets=project.media_assets)
     try:
-        plan = recording_kit.make_plan(package, project.script.content, first_shot, last_shot, format)
+        plan = recording_kit.make_plan(package, project.script.content, first_shot, last_shot, format, cut=cut)
     except recording_kit.KitError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     if _recording_kit_lock.locked():

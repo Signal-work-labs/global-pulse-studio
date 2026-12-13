@@ -1,4 +1,4 @@
-import type { VideoFormat } from '../voiceover';
+import type { CutScene, VideoFormat } from '../voiceover';
 import {
   DetailChecks,
   EventCluster,
@@ -434,8 +434,9 @@ export const api = {
     return res.blob();
   },
 
-  async downloadRecordingKit(projectId: string, first: number, last: number, takes?: Record<number, File>, format: VideoFormat = 'short'): Promise<Blob> {
+  async downloadRecordingKit(projectId: string, first: number, last: number, takes?: Record<number, File>, format: VideoFormat = 'short', cut?: CutScene[]): Promise<Blob> {
     const query = new URLSearchParams({ first_shot: String(first), last_shot: String(last), format });
+    if (cut) query.set('cut', JSON.stringify(cut));
     const body = takes ? new FormData() : undefined;
     if (body && takes) {
       for (const [shot, file] of Object.entries(takes)) body.append(shot, file);

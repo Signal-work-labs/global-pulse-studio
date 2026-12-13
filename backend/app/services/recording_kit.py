@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import json
 import math
 import subprocess
 import tempfile
@@ -49,20 +50,50 @@ def limits(format: KitFormat):
             else (MAX_SECONDS, MAX_SHOTS, MAX_UPLOAD_BYTES))
 
 
-def make_plan(package, content, first_shot: int, last_shot: int | None, format: KitFormat = "short"):
+def parse_cut(value: str, max_shots: int) -> list[tuple[int, int | None]]:
+    """A cut lists [shot number, optional duration in whole frames], in playback order."""
+    try:
+        rows = json.loads(value)
+    except (ValueError, RecursionError) as exc:
+        raise KitError("The cut could not be read. Reload the timeline and try again.") from exc
+    if not isinstance(rows, list) or not 1 <= len(rows) <= max_shots:
+        raise KitError(f"Include 1 to {max_shots} scenes in this cut.")
+    seen = set()
+    for row in rows:
+        if (not isinstance(row, list) or len(row) != 2 or type(row[0]) is not int or row[0] < 1
+                or (row[1] is not None and (type(row[1]) is not int or row[1] < render.FPS))):
+            raise KitError("Each scene needs a valid shot number and a duration of at least one second.")
+        if row[0] in seen:
+            raise KitError("Include each scene at most once in this cut.")
+        seen.add(row[0])
+    return [(number, frames) for number, frames in rows]
+
+
+def make_plan(package, content, first_shot: int, last_shot: int | None, format: KitFormat = "short",
+              *, cut: str | None = None):
     max_seconds, max_shots, _ = limits(format)
     shots = package.get("shots") or []
-    last_shot = len(shots) if last_shot is None else last_shot
-    if not (1 <= first_shot <= last_shot <= len(shots)):
-        raise KitError("Choose a valid first and last shot from this script.")
-    if last_shot - first_shot + 1 > max_shots:
-        raise KitError(f"Choose a shorter selection: this format supports up to {max_shots} shots.")
     beats = [beat for act in (content.get("acts") or []) for beat in (act.get("beats") or [])]
+    if cut is None:
+        last_shot = len(shots) if last_shot is None else last_shot
+        if not (1 <= first_shot <= last_shot <= len(shots)):
+            raise KitError("Choose a valid first and last shot from this script.")
+        if last_shot - first_shot + 1 > max_shots:
+            raise KitError(f"Choose a shorter selection: this format supports up to {max_shots} shots.")
+        ordered = [(shot, beat, None) for shot, beat in
+                   zip(shots[first_shot - 1:last_shot], beats[first_shot - 1:last_shot], strict=True)]
+    else:
+        by_number = {shot["shot_number"]: (shot, beat) for shot, beat in zip(shots, beats, strict=True)}
+        ordered = []
+        for number, frames in parse_cut(cut, max_shots):
+            if number not in by_number:
+                raise KitError(f"Scene {number} no longer exists. Reload the timeline and try again.")
+            ordered.append((*by_number[number], frames))
     selected = []
     pending = []
     blocked = []
     cursor = 0
-    for shot, beat in zip(shots[first_shot - 1:last_shot], beats[first_shot - 1:last_shot], strict=True):
+    for shot, beat, override in ordered:
         number = shot["shot_number"]
         narration = _text(shot.get("narration"))
         citations = shot.get("citations") or []
@@ -76,7 +107,7 @@ def make_plan(package, content, first_shot: int, last_shot: int | None, format: 
         if shot.get("kind") == "fact" and verdict != "supported":
             pending.append(number)
         # Derive cues from whole video frames; keep a minimum per visual for very short reads.
-        frames = max(render.FPS, math.ceil(float(shot["duration_seconds"] or 0) * render.FPS - 1e-6))
+        frames = override if override is not None else max(render.FPS, math.ceil(float(shot["duration_seconds"] or 0) * render.FPS - 1e-6))
         selected.append({"shot": shot, "narration": narration, "start": cursor, "frames": frames})
         cursor += frames
     if blocked:
@@ -87,7 +118,7 @@ def make_plan(package, content, first_shot: int, last_shot: int | None, format: 
     title = _text(package.get("title")) or "Global Pulse Studio"
     sources = render.cited_sources([scene["shot"] for scene in selected])
     return {"title": title, "scenes": selected, "sources": sources, "pending": pending,
-            "credits_start": cursor, "total": cursor + CREDIT_FRAMES, "format": format}
+            "credits_start": cursor, "total": cursor + CREDIT_FRAMES, "format": format, "edited": cut is not None}
 
 
 def _url(value):
@@ -118,6 +149,8 @@ def _documents(plan, missing):
         read[2:5] = ["Your recorded takes start at the cues below. Longer takes extend their shots.",
                      "The captions use the script, not a transcription. Review them before uploading.",
                      "The last five seconds are silent for credits."]
+    if silent := plan.get("silent_scenes"):
+        read.extend(["No voiceover was added for these scenes: " + ", ".join(map(str, silent)), ""])
     if plan["pending"]:
         read.extend(["Check these factual shots against their sources before publishing: "
                      + ", ".join(map(str, plan["pending"])), ""])
@@ -256,14 +289,17 @@ def _decode_take(ffmpeg: str, number: int, data: bytes, path: Path) -> bytes:
 
 def _assemble_voiceover(ffmpeg: str, plan, takes: dict[int, bytes], path: Path):
     expected = {s["shot"]["shot_number"] for s in plan["scenes"]}
-    if takes.keys() != expected:
-        raise KitError("Add exactly one recording for each selected shot.")
+    if not takes or takes.keys() - expected or (not plan["edited"] and takes.keys() != expected):
+        raise KitError("Add recordings only for scenes in this cut." if plan["edited"] else
+                       "Add exactly one recording for each selected shot.")
     max_seconds, _, _ = limits(plan["format"])
-    scenes, cursor = [], 0
+    scenes, cursor, silent = [], 0, []
     with path.open("wb") as mix:
         for scene in plan["scenes"]:
             number = scene["shot"]["shot_number"]
-            pcm = _decode_take(ffmpeg, number, takes[number], path.with_name("take-input"))
+            pcm = _decode_take(ffmpeg, number, takes[number], path.with_name("take-input")) if number in takes else b""
+            if not pcm:
+                silent.append(number)
             frames = max(scene["frames"], (len(pcm) + BYTES_PER_FRAME - 1) // BYTES_PER_FRAME)
             if cursor + frames + CREDIT_FRAMES > max_seconds * render.FPS:
                 raise KitError(f"With the recording for shot {number}, this export exceeds {max_seconds // 60} minutes. "
@@ -274,7 +310,7 @@ def _assemble_voiceover(ffmpeg: str, plan, takes: dict[int, bytes], path: Path):
             mix.write(bytes(frames * BYTES_PER_FRAME - len(pcm)))
             cursor += frames
         mix.write(bytes(CREDIT_FRAMES * BYTES_PER_FRAME))
-    return {**plan, "scenes": scenes, "credits_start": cursor, "total": cursor + CREDIT_FRAMES, "narrated": True}
+    return {**plan, "scenes": scenes, "credits_start": cursor, "total": cursor + CREDIT_FRAMES, "narrated": True, "silent_scenes": silent}
 
 
 def render_zip(plan, language: str, takes: dict[int, bytes] | None = None) -> bytes:
