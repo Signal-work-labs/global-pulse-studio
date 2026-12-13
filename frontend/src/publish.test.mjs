@@ -21,3 +21,11 @@ test('post copy includes credits and only the selected narration notice', () => 
     'A video.\n\nNASA: example\n\nNarration: AI-generated voice.\n\n#Space');
   assert.equal(postCopy('A video.', '', [], false), 'A video.');
 });
+
+test('widescreen uses the long-form YouTube path without short-form tags', () => {
+  const wide = {width:1920, height:1080, duration:601};
+  assert.equal(videoIssue(wide, 'youtube-long'), '');
+  assert.match(videoIssue(wide, 'instagram'), /vertical/);
+  assert.match(videoIssue({width:1080,height:1920,duration:60}, 'youtube-long'), /widescreen/);
+  assert.doesNotMatch(suggestedTags('Apollo 11', 'youtube-long'), /#Shorts/);
+});

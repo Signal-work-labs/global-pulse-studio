@@ -1,4 +1,4 @@
-"""One frame-exact timeline for portrait video, optional human narration and draft captions."""
+"""One frame-exact timeline for portrait and landscape video, optional human narration and draft captions."""
 from __future__ import annotations
 
 import io
@@ -6,6 +6,7 @@ import math
 import subprocess
 import tempfile
 import zipfile
+from typing import Literal
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -14,9 +15,14 @@ from app.services import render
 WIDTH, HEIGHT = 1080, 1920
 MAX_SECONDS = 180
 MAX_SHOTS = 24
+MAX_LONG_SECONDS = 15 * 60
+MAX_LONG_SHOTS = 80
+MAX_TAKE_SECONDS = 175
+KitFormat = Literal["short", "long"]
 CREDIT_FRAMES = 5 * render.FPS
 MAX_TAKE_BYTES = 8 * 1024 * 1024
 MAX_UPLOAD_BYTES = 32 * 1024 * 1024
+MAX_LONG_UPLOAD_BYTES = 48 * 1024 * 1024
 SAMPLE_RATE = 48_000
 BYTES_PER_FRAME = SAMPLE_RATE // render.FPS * 2
 REVIEW_VERDICTS = {"contradicted", "not_addressed", "partly_supported", "unverifiable"}
@@ -38,13 +44,19 @@ def _cue(frames):
     return render._clock(_seconds(frames)).replace(",", ".")
 
 
-def make_plan(package, content, first_shot: int, last_shot: int | None):
+def limits(format: KitFormat):
+    return ((MAX_LONG_SECONDS, MAX_LONG_SHOTS, MAX_LONG_UPLOAD_BYTES) if format == "long"
+            else (MAX_SECONDS, MAX_SHOTS, MAX_UPLOAD_BYTES))
+
+
+def make_plan(package, content, first_shot: int, last_shot: int | None, format: KitFormat = "short"):
+    max_seconds, max_shots, _ = limits(format)
     shots = package.get("shots") or []
     last_shot = len(shots) if last_shot is None else last_shot
     if not (1 <= first_shot <= last_shot <= len(shots)):
         raise KitError("Choose a valid first and last shot from this script.")
-    if last_shot - first_shot + 1 > MAX_SHOTS:
-        raise KitError("Choose a shorter selection: a recording kit can include up to 24 shots.")
+    if last_shot - first_shot + 1 > max_shots:
+        raise KitError(f"Choose a shorter selection: this format supports up to {max_shots} shots.")
     beats = [beat for act in (content.get("acts") or []) for beat in (act.get("beats") or [])]
     selected = []
     pending = []
@@ -70,12 +82,12 @@ def make_plan(package, content, first_shot: int, last_shot: int | None):
     if blocked:
         raise KitError(f"Review these shots before exporting: {', '.join(map(str, blocked))}. "
                        "Fix missing or disputed sources, unsupported wording, or empty narration.")
-    if cursor + CREDIT_FRAMES > MAX_SECONDS * render.FPS:
-        raise KitError("This selection exceeds 3 minutes with credits. Choose a shorter shot range.")
+    if cursor + CREDIT_FRAMES > max_seconds * render.FPS:
+        raise KitError(f"This selection exceeds {max_seconds // 60} minutes with credits. Choose a shorter shot range.")
     title = _text(package.get("title")) or "Global Pulse Studio"
     sources = render.cited_sources([scene["shot"] for scene in selected])
     return {"title": title, "scenes": selected, "sources": sources, "pending": pending,
-            "credits_start": cursor, "total": cursor + CREDIT_FRAMES}
+            "credits_start": cursor, "total": cursor + CREDIT_FRAMES, "format": format}
 
 
 def _url(value):
@@ -182,6 +194,36 @@ def _portrait(title, scene=None, sources=()):
     return image, raw is not None
 
 
+def _landscape(title, scene):
+    """Compose for a 16:9 frame without cropping archival images or map legends."""
+    from PIL import Image, ImageDraw, ImageOps
+
+    shot = scene["shot"]
+    image = Image.new("RGB", (render.WIDTH, render.HEIGHT), render.GRAPHITE)
+    d = ImageDraw.Draw(image)
+    d.rectangle((96, 80, 140, 86), fill=render.ACCENT)
+    d.text((160, 69), "Global Pulse Studio", font=render._font(32, True), fill=render.INK, anchor="lt")
+    d.line((96, 143, 1824, 143), fill=(86, 95, 88), width=2)
+    d.text((96, 294), f"SCENE {shot['shot_number']:02d}", font=render._font(29, True), fill=render.ACCENT, anchor="lt")
+    heading = title if scene["start"] == 0 else (_text(shot.get("act_title")) or title)
+    media = shot.get("media_asset") or {}
+    raw = None
+    if path := media.get("file_path"):
+        try:
+            with Image.open(path) as asset:
+                raw = ImageOps.contain(ImageOps.exif_transpose(asset).convert("RGB"), (1072, 690))
+        except (OSError, ValueError, Image.DecompressionBombError):
+            pass
+    for i, line in enumerate(render._limited_lines(heading, 63 if raw else 84, 600 if raw else 1500, 5, bold=True)):
+        d.text((96, 377 + i*77), line, font=render._font(63 if raw else 84, True), fill=render.INK, anchor="lt")
+    if raw is not None:
+        image.paste(raw, (752 + (1072 - raw.width)//2, 197 + (690 - raw.height)//2))
+        credit = _text(media.get("source_credit"))
+        for i, line in enumerate(render._limited_lines(credit, 26, 1072, 2)) if credit else ():
+            d.text((752, 912+i*35), line, font=render._font(26), fill=render.MUTED, anchor="lt")
+    return image, raw is not None
+
+
 def _decode_take(ffmpeg: str, number: int, data: bytes, path: Path) -> bytes:
     """Decode only supported audio containers with bounded duration and runtime."""
     if data.startswith(b"RIFF") and data[8:12] == b"WAVE":
@@ -199,7 +241,7 @@ def _decode_take(ffmpeg: str, number: int, data: bytes, path: Path) -> bytes:
         proc = subprocess.run(
             [ffmpeg, "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file,pipe",
              "-f", kind, *demuxer, "-i", str(path), "-map", "0:a:0", "-vn", "-sn", "-dn",
-             "-t", str(MAX_SECONDS - 4), "-ac", "1", "-ar", str(SAMPLE_RATE),
+             "-t", str(MAX_TAKE_SECONDS + 1), "-ac", "1", "-ar", str(SAMPLE_RATE),
              "-f", "s16le", "pipe:1"],
             stdin=subprocess.DEVNULL, capture_output=True, timeout=20, check=True,
         )
@@ -207,6 +249,8 @@ def _decode_take(ffmpeg: str, number: int, data: bytes, path: Path) -> bytes:
         raise KitError(f"Shot {number}: couldn’t read the audio. Try exporting that take as WAV or MP3.") from exc
     if not proc.stdout:
         raise KitError(f"Shot {number}: the recording has no audio.")
+    if len(proc.stdout) > MAX_TAKE_SECONDS * SAMPLE_RATE * 2:
+        raise KitError(f"Shot {number}: keep each take to {MAX_TAKE_SECONDS} seconds or less.")
     return proc.stdout
 
 
@@ -214,14 +258,15 @@ def _assemble_voiceover(ffmpeg: str, plan, takes: dict[int, bytes], path: Path):
     expected = {s["shot"]["shot_number"] for s in plan["scenes"]}
     if takes.keys() != expected:
         raise KitError("Add exactly one recording for each selected shot.")
+    max_seconds, _, _ = limits(plan["format"])
     scenes, cursor = [], 0
     with path.open("wb") as mix:
         for scene in plan["scenes"]:
             number = scene["shot"]["shot_number"]
             pcm = _decode_take(ffmpeg, number, takes[number], path.with_name("take-input"))
             frames = max(scene["frames"], (len(pcm) + BYTES_PER_FRAME - 1) // BYTES_PER_FRAME)
-            if cursor + frames + CREDIT_FRAMES > MAX_SECONDS * render.FPS:
-                raise KitError(f"With the recording for shot {number}, this export exceeds 3 minutes. "
+            if cursor + frames + CREDIT_FRAMES > max_seconds * render.FPS:
+                raise KitError(f"With the recording for shot {number}, this export exceeds {max_seconds // 60} minutes. "
                                "Use a shorter take or a smaller shot range.")
             scenes.append({**scene, "start": cursor, "frames": frames,
                            "audio_seconds": len(pcm) / (SAMPLE_RATE * 2)})
@@ -243,13 +288,22 @@ def render_zip(plan, language: str, takes: dict[int, bytes] | None = None) -> by
         raise render.RenderUnavailable(["FriBiDi (needed to draw Hindi text)"])
     ffmpeg = status["ffmpeg"]
     missing = []
-    with tempfile.TemporaryDirectory(prefix="gps-short-") as tmp:
+    wide = plan["format"] == "long"
+    suffix = "long" if wide else "short"
+    with tempfile.TemporaryDirectory(prefix="gps-recording-kit-") as tmp:
         root = Path(tmp)
         if takes is not None:
             plan = _assemble_voiceover(ffmpeg, plan, takes, root / "voiceover.pcm")
         entries = [(s, s["frames"]) for s in plan["scenes"]] + [(None, CREDIT_FRAMES)]
         for i, (scene, frames) in enumerate(entries):
-            image, has_visual = _portrait(plan["title"], scene, plan["sources"])
+            if wide and scene is None:
+                image = render._end_card([s["shot"] for s in plan["scenes"]],
+                                         render.LABELS.get(language, render.LABELS["en"]))
+                has_visual = True
+            elif wide:
+                image, has_visual = _landscape(plan["title"], scene)
+            else:
+                image, has_visual = _portrait(plan["title"], scene, plan["sources"])
             if scene is not None and not has_visual:
                 missing.append(scene["shot"]["shot_number"])
             frame = root / f"frame-{i}.png"
@@ -260,11 +314,11 @@ def render_zip(plan, language: str, takes: dict[int, bytes] | None = None) -> by
                          str(root / f"part-{i}.mp4")])
         concat = root / "segments.txt"
         concat.write_text("".join(f"file 'part-{i}.mp4'\n" for i in range(len(entries))), encoding="utf-8")
-        video = root / "silent-short.mp4"
+        video = root / f"silent-{suffix}.mp4"
         render._run([ffmpeg, "-nostdin", "-y", "-loglevel", "error", "-f", "concat", "-safe", "1", "-i", str(concat),
                      "-c", "copy", "-movflags", "+faststart", str(video)])
         if takes is not None:
-            narrated = root / "narrated-short.mp4"
+            narrated = root / f"narrated-{suffix}.mp4"
             render._run([ffmpeg, "-nostdin", "-y", "-loglevel", "error", "-i", str(video),
                          "-f", "s16le", "-ar", str(SAMPLE_RATE), "-ac", "1", "-i", str(root / "voiceover.pcm"),
                          "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",

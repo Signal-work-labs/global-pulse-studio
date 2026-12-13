@@ -1,3 +1,4 @@
+import type { VideoFormat } from '../voiceover';
 import {
   DetailChecks,
   EventCluster,
@@ -433,8 +434,8 @@ export const api = {
     return res.blob();
   },
 
-  async downloadRecordingKit(projectId: string, first: number, last: number, takes?: Record<number, File>): Promise<Blob> {
-    const query = new URLSearchParams({ first_shot: String(first), last_shot: String(last) });
+  async downloadRecordingKit(projectId: string, first: number, last: number, takes?: Record<number, File>, format: VideoFormat = 'short'): Promise<Blob> {
+    const query = new URLSearchParams({ first_shot: String(first), last_shot: String(last), format });
     const body = takes ? new FormData() : undefined;
     if (body && takes) {
       for (const [shot, file] of Object.entries(takes)) body.append(shot, file);

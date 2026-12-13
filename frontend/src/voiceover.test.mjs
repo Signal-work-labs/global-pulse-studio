@@ -18,14 +18,14 @@ test('trimmed WAV writes valid mono PCM and exact sample count', () => {
   assert.equal(w.getInt16(46,true),32767);
 });
 
-test('reads only a valid stored narrated MP4 entry from the app package', async () => {
-  const file = 'narrated-short.mp4', payload = new Uint8Array([1,2,3]);
+for (const format of ['short', 'long']) test(`reads only a valid stored ${format} MP4 entry`, async () => {
+  const file = `narrated-${format}.mp4`, payload = new Uint8Array([1,2,3]);
   const header = new DataView(new ArrayBuffer(30));
   header.setUint32(0,0x04034b50,true);
   header.setUint32(18,payload.length,true);
   header.setUint16(26,file.length,true);
-  const mp4 = await kitVideo(new Blob([header.buffer,file,payload]));
+  const mp4 = await kitVideo(new Blob([header.buffer,file,payload]), format);
   assert.equal(mp4.type, 'video/mp4');
   assert.deepEqual(new Uint8Array(await mp4.arrayBuffer()), payload);
-  assert.rejects(kitVideo(new Blob([header.buffer,file,payload.slice(0,1)])),/Couldn’t open/);
+  await assert.rejects(kitVideo(new Blob([header.buffer,file,payload.slice(0,1)]), format),/Couldn’t open/);
 });

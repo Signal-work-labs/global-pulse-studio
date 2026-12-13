@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { NarrationScript, Project } from '../../types';
-import { cleanHashtags, destinations, Platform, postCopy, suggestedTags, videoIssue } from '../../publish';
+import { cleanHashtags, destinations, Platform, postCopy, suggestedTags, videoFormat, videoIssue } from '../../publish';
 import { Alert, saveBlob } from '../ui';
 
 const steps = ['Final video', 'Post details', 'Review'];
@@ -31,7 +31,7 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [platform, setPlatform] = useState<Platform>('youtube');
-  const [editions, setEditions] = useState(() => ({ youtube: edition(name, 'youtube'), instagram: edition(name, 'instagram') }));
+  const [editions, setEditions] = useState(() => ({ youtube: edition(name, 'youtube'), 'youtube-long': edition(name, 'youtube-long'), instagram: edition(name, 'instagram') }));
   const [credits, setCredits] = useState('');
   const [aiNarration, setAiNarration] = useState(false);
   const [checks, setChecks] = useState<boolean[]>([false, false, false]);
@@ -39,9 +39,12 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
   const current = editions[platform];
   const tags = cleanHashtags(current.tags);
   const text = postCopy(current.description, credits, tags, aiNarration);
-  const problem = videoIssue(meta);
-  const copyLimit = platform === 'youtube' ? 5000 : 2200;
-  const titleOk = platform !== 'youtube' || Boolean(current.title.trim()) && !/[<>]/.test(current.title);
+  const widescreen = meta && videoFormat(meta) === 'long';
+  const problem = videoIssue(meta, platform);
+  const isYoutube = platform !== 'instagram';
+  const availablePlatforms: Platform[] = widescreen ? ['youtube-long'] : ['youtube', 'instagram'];
+  const copyLimit = isYoutube ? 5000 : 2200;
+  const titleOk = !isYoutube || Boolean(current.title.trim()) && !/[<>]/.test(current.title);
   const tooMany = tags.length > 5;
   const copyOk = titleOk && !!current.description.trim() && text.length <= copyLimit && !tooMany;
   const ready = !!file && !problem && !error && copyOk && checks.every(Boolean);
@@ -84,7 +87,7 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
   };
   const download = () => saveBlob(new Blob(
     [`${destinations[platform].label}\nVideo: ${file?.name}\n` +
-      (platform === 'youtube' ? `Title: ${current.title.trim()}\nYouTube tags: ${tags.map(t => t.slice(1)).join(', ')}\n` : '') +
+      (isYoutube ? `Title: ${current.title.trim()}\nYouTube tags: ${tags.map(t => t.slice(1)).join(', ')}\n` : '') +
       '\n' + text + '\n'], { type: 'text/plain;charset=utf-8' }),
     `post-${platform}.txt`,
   );
@@ -98,7 +101,7 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
         <h2 ref={heading} tabIndex={-1}>{headings[step]}</h2>
         {step === 0 && <section className="space-y-3">
           <p className="meta">Choose the finished MP4, not the recording-kit ZIP. The video stays in this browser until you upload it on the platform.</p>
-          <label className="block"><span className="label">Final vertical MP4</span>
+          <label className="block"><span className="label">Final MP4</span>
             <input className="field w-full" type="file" accept=".mp4,video/mp4" onChange={e => {
               if (e.currentTarget.files?.[0]) pick(e.currentTarget.files[0]);
               e.currentTarget.value = '';
@@ -108,12 +111,16 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
           {file && <div className="space-y-2">
             <p className="text-sm font-semibold break-all">{file.name}</p>
             {url && <video key={url} src={url} controls playsInline preload="metadata"
-              aria-label="Preview final video" className="mx-auto aspect-[9/16] max-h-[48vh] w-auto max-w-full rounded bg-nav object-contain"
+              aria-label="Preview final video" className="mx-auto max-h-[48vh] w-auto max-w-full rounded bg-nav object-contain"
               onLoadedMetadata={e => {
                 const v = e.currentTarget;
-                setMeta({ width: v.videoWidth, height: v.videoHeight, duration: v.duration });
+                const metadata = { width: v.videoWidth, height: v.videoHeight, duration: v.duration };
+                setMeta(metadata);
+                setPlatform(current => videoFormat(metadata) === 'long' ? 'youtube-long'
+                  : current === 'youtube-long' ? 'youtube' : current);
               }} onError={() => setError('This browser could not play the MP4. Export it again as H.264 with AAC audio.')} />}
             {meta && <p className="meta">{meta.width} × {meta.height}, {meta.duration.toFixed(1)} seconds</p>}
+            {meta && !problem && <p className="meta">{widescreen ? "Widescreen · YouTube long-form" : "Vertical · YouTube Shorts or Instagram Reels"}</p>}
             {problem && <p className="text-sm text-warn">{problem}</p>}
           </div>}
           {!file && <button type="button" className="btn-text min-h-[44px]" onClick={onExport}>Need a video? Open export tools</button>}
@@ -121,18 +128,18 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
         {step === 1 && <section className="space-y-3">
           <fieldset className="flex flex-wrap gap-3">
             <legend className="label">Where are you posting?</legend>
-            {(Object.keys(destinations) as Platform[]).map(id => (
+            {availablePlatforms.map(id => (
               <label key={id} className="inline-flex min-h-[44px] items-center gap-2 rounded border border-line px-3 text-sm focus-within:border-accent">
                 <input type="radio" name="post-platform" checked={platform === id} onChange={() => { setPlatform(id); reset(); }} />
                 {destinations[id].label}
               </label>
             ))}
           </fieldset>
-          {platform === 'youtube' && <label className="block"><span className="label">YouTube title</span>
+          {isYoutube && <label className="block"><span className="label">YouTube title</span>
             <input className="field" maxLength={100} value={current.title} onChange={e => update('title', e.target.value)} />
             {!titleOk && <span className="meta">Enter a title without angle brackets.</span>}
           </label>}
-          <label className="block"><span className="label">{platform === 'youtube' ? 'Description' : 'Reel caption'}</span>
+          <label className="block"><span className="label">{isYoutube ? 'Description' : 'Reel caption'}</span>
             <textarea className="field" rows={3} maxLength={copyLimit} value={current.description}
               placeholder="Tell viewers what they’ll learn in the first sentence."
               onChange={e => update('description', e.target.value)} />
@@ -166,11 +173,11 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
         {step === 2 && <section className="space-y-3">
           <p className="text-sm font-semibold">{destinations[platform].label}</p>
           <p className="meta break-all">{file?.name}</p>
-          {platform === 'youtube' && <div>
+          {isYoutube && <div>
             <p className="label">Title</p><p>{current.title.trim()}</p>
             <button className="btn-text" onClick={() => copy(current.title.trim(), 'Title')}>Copy title</button>
           </div>}
-          <label className="block"><span className="label">{platform === 'youtube' ? 'Final description' : 'Final caption'}</span>
+          <label className="block"><span className="label">{isYoutube ? 'Final description' : 'Final caption'}</span>
             <textarea readOnly className="field" rows={5} value={text} />
           </label>
           <div className="flex flex-wrap gap-4">
@@ -192,7 +199,7 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
         <div className="flex flex-wrap gap-2 justify-between border-t border-line pt-3">
           {step > 0 ? <button type="button" className="btn min-h-[44px]" onClick={() => next(step - 1)}>Back</button> : <span />}
           {step < 2 ? <button type="button" className="btn btn-primary min-h-[44px]"
-            disabled={step === 0 ? !file || !!problem || !!error : !copyOk} onClick={() => next(step + 1)}>Continue</button>
+            disabled={!file || !!problem || !!error || (step === 1 && !copyOk)} onClick={() => next(step + 1)}>Continue</button>
             : ready ? <a className="btn btn-primary min-h-[44px]" href={destinations[platform].url} target="_blank" rel="noopener noreferrer">
               {destinations[platform].action}</a>
               : <button className="btn btn-primary min-h-[44px]" disabled>{destinations[platform].action}</button>}

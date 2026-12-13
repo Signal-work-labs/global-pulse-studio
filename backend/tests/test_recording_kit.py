@@ -201,3 +201,44 @@ def test_voiceover_cannot_extend_past_short_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(recording_kit, "_decode_take", lambda *_: bytes(recording_kit.BYTES_PER_FRAME * 40))
     with pytest.raises(recording_kit.KitError, match="shot 1.*exceeds"):
         recording_kit._assemble_voiceover("ffmpeg", plan, {1: b"take"}, tmp_path / "mix.pcm")
+
+
+def test_long_format_has_separate_duration_and_scene_limits():
+    p, c = _package()
+    p["shots"][0]["duration_seconds"] = 895
+    assert recording_kit.make_plan(p, c, 1, 1, "long")["total"] == 27000
+    with pytest.raises(recording_kit.KitError, match="3 minutes"):
+        recording_kit.make_plan(p, c, 1, 1)
+    p["shots"][0]["duration_seconds"] += .04
+    with pytest.raises(recording_kit.KitError, match="15 minutes"):
+        recording_kit.make_plan(p, c, 1, 1, "long")
+
+    p["shots"] = [{**p["shots"][1], "shot_number": n} for n in range(1, 82)]
+    c["acts"][0]["beats"] = [{} for _ in p["shots"]]
+    assert len(recording_kit.make_plan(p, c, 1, 80, "long")["scenes"]) == 80
+    with pytest.raises(recording_kit.KitError, match="80 shots"):
+        recording_kit.make_plan(p, c, 1, 81, "long")
+    with pytest.raises(recording_kit.KitError, match="24 shots"):
+        recording_kit.make_plan(p, c, 1, 25)
+
+
+@pytest.mark.asyncio
+async def test_widescreen_recording_kit_renders_narration(client, db_session, tmp_path):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg and ffprobe required")
+    route = await _project(client, db_session, tmp_path)
+    assert (await client.post(route + "?format=square")).status_code == 422
+    result = await client.post(route + "?format=long", files={
+        "1": ("take.wav", _wav(2.25), "audio/wav"),
+        "2": ("take.wav", _wav(1.2), "audio/wav"),
+    })
+    assert result.status_code == 200, result.text[:200]
+    assert "narrated-long-youtube-kit.zip" in result.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(result.content)) as archive:
+        assert "00:00:02.267" in archive.read("recording-script.txt").decode()
+        video = tmp_path / "narrated-long.mp4"
+        video.write_bytes(archive.read(video.name))
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(video)],
+                           capture_output=True, text=True, check=True)
+    v, a = json.loads(probe.stdout)["streams"]
+    assert (v["width"], v["height"], v["nb_frames"], a["codec_name"]) == (1920, 1080, "266", "aac")
