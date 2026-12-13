@@ -100,6 +100,10 @@ A script can only be as long as its reports allow: two short reports won't fill 
 - On a line that needs a source, **Find a source** searches for one and **Add and cite** attaches it. On a weak line, **Suggest a fix** proposes a wording its sources support, for you to review and save.
 - **Check unchecked lines** checks only new and edited lines.
 
+### Record your own voice on the timeline
+
+Open **Script → Timeline**. Select the scenes, choose one picture/voice slot, and either record into your mic or add a WAV, MP3, or M4A take. Use the scene preview and trim controls to review or remove dead air. Longer takes extend the shot and shift the later cues; the five-second credit slate is included in the three-minute limit. **Render narrated video** uses the same source checks as the recording kit. Preview the MP4, download it with its draft captions, or send it straight to **Prepare post**. Takes are temporary browser drafts; recording needs microphone permission on HTTPS or localhost.
+
 ### Prepare a YouTube Short or Instagram Reel
 
 Open **Script → Prepare post** after exporting or editing the finished vertical MP4. Preview it locally, choose a platform, then edit the title or caption, source and visual credits, and hashtags. The flow keeps separate text for YouTube and Instagram, validates the vertical format and duration for this workflow, and requires a final review before opening the platform. Copy or download the post notes and complete the upload there. Global Pulse never sends a video to either platform from this screen. Drafts stay open within the current Script screen; they are not saved to your account.

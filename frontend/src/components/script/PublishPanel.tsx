@@ -16,12 +16,13 @@ const reviewItems = [
 
 interface Props {
   open: boolean;
+  imported?: File;
   project: Project;
   script: NarrationScript | null;
   onExport: () => void;
 }
 
-export const PublishPanel: React.FC<Props> = ({ open, project, script, onExport }) => {
+export const PublishPanel: React.FC<Props> = ({ open, imported, project, script, onExport }) => {
   const name = script?.content.title || project.title;
   const [step, setStep] = useState(0);
   const [file, setFile] = useState<File>();
@@ -52,6 +53,15 @@ export const PublishPanel: React.FC<Props> = ({ open, project, script, onExport 
     return () => URL.revokeObjectURL(link);
   }, [file]);
   useEffect(() => { if (open) heading.current?.focus({ preventScroll: true }); }, [step, open]);
+  useEffect(() => {
+    if (imported) {
+      setFile(imported);
+      setMeta(null);
+      setChecks([false, false, false]);
+      setError('');
+      setStep(0);
+    }
+  }, [imported]);
   const reset = () => setChecks([false, false, false]);
   const update = (field: keyof typeof current, value: string) => {
     setEditions(all => ({ ...all, [platform]: { ...all[platform], [field]: value } }));
