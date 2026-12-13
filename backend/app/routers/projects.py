@@ -1027,6 +1027,11 @@ async def edit_script_line(project_id: str, act: int, line: int, payload: Script
             status_code=status.HTTP_409_CONFLICT,
             detail="Someone else changed this line while you were editing. Your text was not saved.",
         )
+    expected_stage = seen.claim_stage.model_dump() if seen.claim_stage else None
+    if ("claim_stage" in seen.model_fields_set and beat.get("claim_stage") != expected_stage
+            or "claim_stage" not in seen.model_fields_set and beat.get("claim_stage")
+            and "claim_stage" in payload.model_fields_set):
+        raise HTTPException(status_code=409, detail="Someone else changed this line’s stage evidence. Reload the script.")
     citations = list(dict.fromkeys(payload.citations))
     unknown = set(citations) - {s["id"] for s in script.sources}
     if unknown:
@@ -1037,6 +1042,15 @@ async def edit_script_line(project_id: str, act: int, line: int, payload: Script
         **{k: beat.get(k) for k in ("kind", "narration", "citations")},
     }
     beat["history"] = [*beat.get("history", []), previous][-20:]  # what each edit replaced, and who made it
+    stage = payload.claim_stage.model_dump() if payload.claim_stage else None
+    if "claim_stage" not in payload.model_fields_set:
+        stage = beat.get("claim_stage")
+        if stage and (payload.narration != beat.get("narration") or stage["source_id"] not in citations):
+            stage = {"stage": stage["stage"], "source_id": "", "quote": ""}
+    if stage and payload.kind == "fact":
+        beat["claim_stage"] = stage
+    else:
+        beat.pop("claim_stage", None)
     beat.update(kind=payload.kind, narration=payload.narration, citations=citations)
     beat.pop("support", None)
     stats = scriptwriter.verify_script(content, script.sources, minutes)

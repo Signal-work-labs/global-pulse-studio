@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, status
 
+from app.services import claim_stage
 from app.services import gemini
 WORDS_PER_MINUTE = 150  # typical documentary narration pace
 MAX_ARTICLE_SOURCES = 40
@@ -180,6 +181,8 @@ def verify_script(content: Dict[str, Any], sources: List[Dict[str, Any]], target
                 shaky = [c for c in cites if by_id.get(c, {}).get("status") in ("false", "disputed")]
                 if shaky:
                     issues.append(f"Relies on a false/disputed claim ({', '.join(shaky)}); make sure it's framed as such")
+                if stage_issue := claim_stage.issue(beat, by_id):
+                    issues.append(stage_issue)
                 if not issues:
                     fact_ok += 1
             beat["issues"] = issues

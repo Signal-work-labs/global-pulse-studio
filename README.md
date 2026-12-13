@@ -100,7 +100,14 @@ A script can only be as long as its reports allow: two short reports won't fill 
 - On a line that needs a source, **Find a source** searches for one and **Add and cite** attaches it. On a weak line, **Suggest a fix** proposes a wording its sources support, for you to review and save.
 - **Check unchecked lines** checks only new and edited lines.
 
+### India source desk and evidence review
+
+For India coverage, open **India source desk** under the script’s reports. The **Historical event worksheet** there separates the timeline, evidence for and against a theory, and unresolved questions. Notes stay in the current draft until you download them; use primary documents rather than counting repeated articles as independent evidence.
+
+For infrastructure facts, open **Evidence → Edit line → Infrastructure stage**. Choose announced, approved, contract awarded or completed, then select a cited report and paste a single exact sentence that states the stage. The English phrase check flags missing passages, future or conditional language, and stage mismatches; it is not a truth guarantee or a check that the evidence refers to the same project. Keep the human source review. Tagged shots without matching evidence cannot be included in the recording kit, and are excluded from the timed production timeline. Existing untagged shots keep their previous behavior.
+
 ### Optional: Narration Audio (Gemini TTS)
+
 The production package can also render narration audio by reusing `GPS_GEMINI_API_KEY`. Defaults are the Gemini TTS preview model and the `Kore` voice; override them if you prefer:
 ```bash
 echo 'GPS_GEMINI_TTS_MODEL=gemini-2.5-flash-preview-tts' >> backend/.env

@@ -88,7 +88,7 @@ export const useScript = (projectId: string) => {
     // Add a web page as a report and cite it on the line, dropping the missing-source marker.
     addAndCite: (act: number, line: number, beat: ScriptBeat, url: string) => run('report', async () => {
       const report = await api.addReport(projectId, url);
-      const seen: ScriptLine = { kind: beat.kind, narration: beat.narration, citations: beat.citations || [] };
+      const seen: ScriptLine = { kind: beat.kind, narration: beat.narration, citations: beat.citations || [], claim_stage: beat.claim_stage || null };
       const narration = beat.narration.replace(NEEDS_SOURCE, '').trim();
       const s = await api.editScriptLine(projectId, act, line, { kind: 'fact', narration, citations: [...seen.citations, report.id] }, seen);
       if (live.current) setScript(s);

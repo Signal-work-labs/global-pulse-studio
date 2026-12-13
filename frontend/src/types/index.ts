@@ -291,10 +291,18 @@ export interface Report extends ScriptSource {
   words: number;
 }
 
+export type InfrastructureStage = 'announced' | 'approved' | 'awarded' | 'completed';
+export interface ClaimStageEvidence {
+  stage: InfrastructureStage;
+  source_id: string;
+  quote: string;
+}
+
 export interface ScriptLine {
   kind: 'fact' | 'analysis' | 'transition';
   narration: string;
   citations: string[];
+  claim_stage?: ClaimStageEvidence | null;
 }
 
 export interface ScriptBeat extends ScriptLine {
