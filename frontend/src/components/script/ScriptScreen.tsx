@@ -7,6 +7,7 @@ import { useReadiness } from '../ProjectSteps';
 import { Alert, Empty, Skeleton, Tabs, useConfirm, Working } from '../ui';
 import { ExportDialog } from './ExportDialog';
 import { PublishPanel } from './PublishPanel';
+import { VoiceoverTimeline } from './VoiceoverTimeline';
 import { Plan } from './Plan';
 import { Reports } from './Reports';
 import { LANGUAGES } from '../../languages';
@@ -24,7 +25,7 @@ interface Props extends ProjectContext {
   onExportShown: () => void;
 }
 
-const TABS = [{ id: 'script', label: 'Script' }, { id: 'plan', label: 'Angle, length and outline' }, { id: 'publish', label: 'Prepare post' }];
+const TABS = [{ id: 'script', label: 'Script' }, { id: 'plan', label: 'Angle, length and outline' }, { id: 'timeline', label: 'Timeline' }, { id: 'publish', label: 'Prepare post' }];
 
 const SLOW: Record<string, string> = { write: 'Writing the script.', check: 'Checking lines.', extract: 'Finding the facts in your script.', extend: 'Making the script longer.', report: 'Reading the page and citing it.' };
 
@@ -33,6 +34,9 @@ export const ScriptScreen: React.FC<Props> = (p) => {
   const state = useScript(project.id);
   const [tab, setTab] = useUrlState('part', 'script');
   const [exporting, setExporting] = useState(false);
+  const [handoff, setHandoff] = useState<{ key: string; video: File }>();
+  const screenKey = project.id + ':' + (state.script?.id || 'no-script');
+  const editingCut = tab === 'timeline' || tab === 'publish';
   const readiness = useReadiness(project.id, state.script, state.notice);
   useEffect(() => {
     if (!p.exportAsked) return;
@@ -63,17 +67,19 @@ export const ScriptScreen: React.FC<Props> = (p) => {
   return (
     <div className="space-y-6">
       {dialog}
-      <ProjectHeader {...p} readiness={tab === 'publish' ? null : readiness} menu={tab === 'publish' ? [] : menu}>
+      <ProjectHeader {...p} readiness={editingCut ? null : readiness} menu={editingCut ? [] : menu}>
         <button className="btn" onClick={() => setExporting(true)}>Export</button>
       </ProjectHeader>
-      {tab !== 'publish' && !features.ai && <Alert tone="warn">{AI_DISABLED_HINT}</Alert>}
+      {!editingCut && !features.ai && <Alert tone="warn">{AI_DISABLED_HINT}</Alert>}
       {state.error && <Alert>{state.error} {state.retry && <button className="btn-text" disabled={working} onClick={state.retry}>Try again</button>}</Alert>}
       {state.notice && <Alert tone="ok">{state.notice}</Alert>}
       {SLOW[state.busy || ''] ? <Working key={state.busy} label={SLOW[state.busy!]} /> : working && <p role="status" className="meta">Working…</p>}
       <Tabs label="Script" tabs={TABS} value={tab} onChange={setTab}>
-        <PublishPanel key={project.id + ':' + (state.script?.id || 'no-script')} open={tab === 'publish'}
+        <VoiceoverTimeline key={'timeline-' + screenKey} open={tab === 'timeline'} project={project} script={state.script} pkg={state.pkg}
+          onScript={() => setTab('script')} onPublish={video => { setHandoff({ key: screenKey, video }); setTab('publish'); }} />
+        <PublishPanel key={screenKey} open={tab === 'publish'} imported={handoff?.key === screenKey ? handoff.video : undefined}
           project={project} script={state.script} onExport={() => setExporting(true)} />
-        {tab === 'publish' ? null : tab === 'plan' ? (
+        {editingCut ? null : tab === 'plan' ? (
           <Plan {...p} />
         ) : state.loading ? (
           <Skeleton label="Loading script" />

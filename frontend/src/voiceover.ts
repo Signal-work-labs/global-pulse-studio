@@ -1,0 +1,69 @@
+export const FPS = 30;
+export const MAX_TAKE = 8 * 1024 * 1024;
+export const MAX_TAKES = 32 * 1024 * 1024;
+
+interface TimedShot { shot_number: number; duration_seconds?: number | null; }
+export function layoutVoiceover<T extends TimedShot>(shots: T[], durations: Record<number, number>) {
+  let start = 0;
+  return shots.map(shot => {
+    const planned = Math.max(FPS, Math.ceil((shot.duration_seconds || 0) * FPS - 1e-6));
+    const take = Math.max(0, Math.ceil((durations[shot.shot_number] || 0) * FPS - 1e-6));
+    const frames = Math.max(planned, take);
+    const scene = { shot, start, frames, planned, take };
+    start += frames;
+    return scene;
+  });
+}
+
+export const frameLabel = (frames: number) => {
+  const whole = Math.floor(frames / FPS);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}.${String(Math.floor(frames % FPS * 10 / FPS))}`;
+};
+
+export function monoWav(channels: Float32Array[], sampleRate: number, first = 0, last = channels[0]?.length || 0) {
+  const count = last - first;
+  const data = new ArrayBuffer(44 + 2 * count);
+  const view = new DataView(data);
+  const id = (at: number, text: string) => [...text].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  id(0, 'RIFF'); view.setUint32(4, data.byteLength - 8, true); id(8, 'WAVE');
+  id(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  id(36, 'data'); view.setUint32(40, count * 2, true);
+  for (let i = 0; i < count; i++) {
+    const mixed = channels.reduce((sum, ch) => sum + ch[first + i], 0) / channels.length;
+    const sample = Math.max(-1, Math.min(1, mixed));
+    view.setInt16(44 + 2 * i, Math.round(sample * (sample < 0 ? 32768 : 32767)), true);
+  }
+  return data;
+}
+
+export async function toVoiceWav(input: Blob, startSeconds = 0, trimEndSeconds = 0) {
+  // Decode to a fixed rate and keep a portable mono PCM track.
+  const context = new OfflineAudioContext(1, 1, 24_000);
+  const audio = await context.decodeAudioData(await input.arrayBuffer());
+  const first = Math.round(startSeconds * audio.sampleRate);
+  const last = audio.length - Math.round(trimEndSeconds * audio.sampleRate);
+  if (first < 0 || last - first < audio.sampleRate / 5) throw new Error('Leave at least 0.2 seconds of audio.');
+  const channels = Array.from({ length: audio.numberOfChannels }, (_, i) => audio.getChannelData(i));
+  return { wav: monoWav(channels, audio.sampleRate, first, last), seconds: (last - first) / audio.sampleRate };
+}
+
+/** The app ZIP writes the MP4 uncompressed; read only that known entry, not arbitrary archives. */
+export async function kitVideo(kit: Blob): Promise<Blob> {
+  let offset = 0;
+  for (let entry = 0; entry < 8 && offset + 30 <= kit.size; entry++) {
+    const head = new DataView(await kit.slice(offset, offset + 30).arrayBuffer());
+    if (head.getUint32(0, true) !== 0x04034b50 || head.getUint16(6, true) & 9) break;
+    const size = head.getUint32(18, true);
+    const nameLen = head.getUint16(26, true);
+    const start = offset + 30 + nameLen + head.getUint16(28, true);
+    if (nameLen > 512 || start + size > kit.size) break;
+    const name = await kit.slice(offset + 30, offset + 30 + nameLen).text();
+    if (name === 'narrated-short.mp4' && head.getUint16(8, true) === 0 && size > 0) {
+      return kit.slice(start, start + size, 'video/mp4');
+    }
+    offset = start + size;
+  }
+  throw new Error('Couldn’t open the video preview. Download the recording kit and open the MP4 inside it.');
+}
