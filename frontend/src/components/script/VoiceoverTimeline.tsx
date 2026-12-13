@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../../api/client';
 import { NarrationScript, ProductionShot, Project, ProjectProductionPackage } from '../../types';
-import { FPS, frameLabel, kitVideo, layoutVoiceover, MAX_TAKE, MAX_TAKES, toVoiceWav } from '../../voiceover';
+import { FPS, frameLabel, kitVideo, layoutVoiceover, MAX_TAKE, MAX_TAKE_SECONDS, toVoiceWav, VideoFormat, videoFormats } from '../../voiceover';
 import { Alert, saveBlob } from '../ui';
 import { useMicrophone } from './useMicrophone';
 
@@ -55,6 +55,10 @@ function audioDuration(file: File) {
 }
 
 export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg, onScript, onPublish }) => {
+  const [format, setFormat] = useState<VideoFormat>('short');
+  const profile = videoFormats[format];
+  const maxFrames = profile.minutes * 60 * FPS;
+  const maxBytes = profile.totalMB * 1024 * 1024;
   const [first, setFirst] = useState(1);
   const [last, setLast] = useState(0);
   const [active, setActive] = useState(0);
@@ -72,7 +76,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
   const allShots = pkg?.shots || [];
   const rangeStart = first;
   const rangeEnd = last || allShots.length;
-  const validRange = rangeStart <= rangeEnd && rangeEnd <= allShots.length && rangeEnd - rangeStart < 24;
+  const validRange = rangeStart <= rangeEnd && rangeEnd <= allShots.length && rangeEnd - rangeStart < profile.scenes;
   const selected = validRange ? allShots.slice(rangeStart - 1, rangeEnd) : [];
   const validTake = (shot: ProductionShot) => takes[shot.shot_number]?.narration === shot.narration ? takes[shot.shot_number] : undefined;
   const scenes = layoutVoiceover(selected, Object.fromEntries(selected.map(s => [s.shot_number, validTake(s)?.seconds ?? 0])));
@@ -109,7 +113,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
     setWorking('Reading the take…');
     try {
       const seconds = await audioDuration(file);
-      if (seconds > 175) throw new Error('This take alone is too long for a 3-minute cut.');
+      if (seconds > MAX_TAKE_SECONDS) throw new Error(`Keep each take to ${MAX_TAKE_SECONDS} seconds or less.`);
       setTakes(all => ({ ...all, [scene.shot_number]: { original: file, file, originalSeconds: seconds, seconds, narration: scene.narration } }));
       setStartTrim('0'); setEndTrim('0'); setResult(undefined);
     } catch (e) { setError(e instanceof Error ? e.message : 'Couldn’t read the audio.'); }
@@ -139,10 +143,10 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
     setError(''); setWorking('Rendering the narrated video…'); setResult(undefined);
     try {
       const files = Object.fromEntries(selected.map(s => [s.shot_number, validTake(s)!.file]));
-      const zip = await api.downloadRecordingKit(project.id, rangeStart, rangeEnd, files);
+      const zip = await api.downloadRecordingKit(project.id, rangeStart, rangeEnd, files, format);
       setResult({ zip });
-      const mp4 = await kitVideo(zip);
-      setResult({ zip, video: new File([mp4], `${project.working_slug}-narrated.mp4`, { type: 'video/mp4' }) });
+      const mp4 = await kitVideo(zip, format);
+      setResult({ zip, video: new File([mp4], `${project.working_slug}-narrated-${format}.mp4`, { type: 'video/mp4' }) });
     } catch (e) { setError(e instanceof Error ? e.message : 'Couldn’t render the video.'); }
     finally { setWorking(''); }
   };
@@ -160,6 +164,18 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
         <h2>Voiceover timeline</h2>
         <p className="meta">Record or add one take per scene. Longer takes extend the scene without speeding up your voice.</p>
       </header>
+      <fieldset className="flex flex-wrap gap-2" disabled={busy}>
+        <legend className="label mb-2">Video format</legend>
+        {(Object.keys(videoFormats) as VideoFormat[]).map(id => {
+          const option = videoFormats[id];
+          return <label key={id} className={`inline-flex min-h-[44px] items-center gap-2 rounded border px-3 text-sm ${id === format ? 'border-accent' : 'border-line'}`}>
+            <input type="radio" name="timeline-format" checked={id === format}
+              onChange={() => { setFormat(id); setResult(undefined); setError(''); }} />
+            <span><strong>{option.label}</strong> · {option.aspect}</span>
+          </label>;
+        })}
+      </fieldset>
+      <p className="meta">Up to {profile.minutes} minutes with credits. Switching formats keeps your takes.</p>
       <div className="flex items-end flex-wrap gap-x-4 gap-y-2">
         <label className="text-sm">First scene
           <input type="number" min={1} max={allShots.length} disabled={busy} className="field mt-1 block w-24"
@@ -171,7 +187,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
         </label>
         {!!scenes.length && <p className="meta pb-2">{count}/{scenes.length} takes, {frameLabel(total)} with credits (estimated)</p>}
       </div>
-      {!validRange && <Alert tone="warn">Choose up to 24 consecutive scenes to record.</Alert>}
+      {!validRange && <Alert tone="warn">Choose up to {profile.scenes} consecutive scenes to record.</Alert>}
       {!!scenes.length && <div className="flex min-w-0 rounded border border-line overflow-hidden">
         <div aria-hidden="true" className="shrink-0 text-xs text-muted bg-page border-r border-line px-2 sm:px-3">
           <div className="h-7 flex items-center">Time</div>
@@ -270,11 +286,11 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
       {!!scenes.length && (
         <div className="space-y-3">
           {blocked.length > 0 && <p className="text-sm text-warn">Fix or leave out scenes needing review: {blocked.map(s => s.shot_number).join(', ')}.</p>}
-          {total > 180 * FPS && <p className="text-sm text-warn">This cut is longer than three minutes. Trim takes or choose fewer scenes.</p>}
-          {bytes > MAX_TAKES && <p className="text-sm text-warn">The takes exceed 32 MB. Trim or use smaller files.</p>}
+          {total > maxFrames && <p className="text-sm text-warn">This cut is longer than {profile.minutes} minutes. Trim takes or choose fewer scenes.</p>}
+          {bytes > maxBytes && <p className="text-sm text-warn">The takes exceed {profile.totalMB} MB. Trim or use smaller files.</p>}
           {unavailable && <p className="text-sm text-warn">This server is missing the tools needed to render the selected language.</p>}
           <button className="btn btn-primary min-h-[44px]" disabled={busy || count !== scenes.length || !!blocked.length ||
-            total > 180 * FPS || bytes > MAX_TAKES || unavailable} onClick={make}>Render narrated video</button>
+            total > maxFrames || bytes > maxBytes || unavailable} onClick={make}>Render narrated video</button>
         </div>
       )}
       {result && <div className="space-y-3 border-t border-line pt-4">
@@ -282,7 +298,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
         {resultUrl && mic.state === 'idle' && <video src={resultUrl} controls playsInline className="max-h-96 max-w-full rounded" aria-label="Preview narrated cut" />}
         <p className="meta">Captions are timed from the script, not transcribed. Review them against your read.</p>
         <div className="flex flex-wrap gap-2">
-          <button className="btn min-h-[44px]" onClick={() => saveBlob(result.zip, `${project.working_slug}-narrated-kit.zip`)}>Download video and captions</button>
+          <button className="btn min-h-[44px]" onClick={() => saveBlob(result.zip, `${project.working_slug}-narrated-${format}-kit.zip`)}>Download video and captions</button>
           {result.video && <button className="btn min-h-[44px]" onClick={() => onPublish(result.video!)}>Use this video in Prepare post</button>}
         </div>
       </div>}

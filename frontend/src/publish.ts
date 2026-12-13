@@ -1,7 +1,9 @@
-export type Platform = 'youtube' | 'instagram';
+export type Platform = 'youtube' | 'youtube-long' | 'instagram';
 
 export const destinations = {
   youtube: { label: 'YouTube Shorts', action: 'Open YouTube Studio', url: 'https://studio.youtube.com/',
+    tip: 'Choose Create → Upload videos. Paste the title and description, then confirm visibility in Studio.' },
+  'youtube-long': { label: 'YouTube long-form', action: 'Open YouTube Studio', url: 'https://studio.youtube.com/',
     tip: 'Choose Create → Upload videos. Paste the title and description, then confirm visibility in Studio.' },
   instagram: { label: 'Instagram Reels', action: 'Open Instagram', url: 'https://www.instagram.com/',
     tip: 'Choose Create and select the MP4. Paste the caption and check the cover before sharing.' },
@@ -35,11 +37,24 @@ export function postCopy(description: string, credits: string, tags: string[], a
     .filter(Boolean).join('\n\n');
 }
 
-export function videoIssue(meta: { width: number; height: number; duration: number } | null) {
+type VideoMeta = { width: number; height: number; duration: number };
+
+export function videoFormat(meta: VideoMeta) {
+  const ratio = meta.width / meta.height;
+  if (!Number.isFinite(ratio)) return;
+  if (Math.abs(ratio / (16 / 9) - 1) <= 0.02) return 'long';
+  if (Math.abs(ratio / (9 / 16) - 1) <= 0.02) return 'short';
+}
+
+export function videoIssue(meta: VideoMeta | null, platform: Platform = 'youtube') {
   if (!meta) return 'Preview the MP4 before continuing.';
   if (!Number.isFinite(meta.duration) || meta.duration <= 0) return 'This MP4 has no readable duration.';
-  if (!meta.width || meta.height / meta.width < 1.7 || meta.height / meta.width > 1.85)
-    return 'Use a 9:16 vertical video, such as 1080 × 1920.';
-  if (meta.duration > 180.1) return 'Choose a video no longer than 3 minutes for this short-form workflow.';
+  const widescreen = platform === 'youtube-long';
+  if (videoFormat(meta) !== (widescreen ? 'long' : 'short'))
+    return widescreen ? 'Use a 16:9 widescreen video, such as 1920 × 1080.'
+      : 'Use a 9:16 vertical video, such as 1080 × 1920.';
+  // This is the app's short-form workflow limit. Do not impose it on widescreen uploads.
+  if (!widescreen && meta.duration > 180.1)
+    return 'Choose a video no longer than 3 minutes for this short-form workflow.';
   return '';
 }

@@ -1,6 +1,11 @@
 export const FPS = 30;
 export const MAX_TAKE = 8 * 1024 * 1024;
-export const MAX_TAKES = 32 * 1024 * 1024;
+export const MAX_TAKE_SECONDS = 175;
+export type VideoFormat = 'short' | 'long';
+export const videoFormats = {
+  short: { label: 'Short', aspect: '9:16', minutes: 3, scenes: 24, totalMB: 32 },
+  long: { label: 'Long-form', aspect: '16:9', minutes: 15, scenes: 80, totalMB: 48 },
+} as const;
 
 interface TimedShot { shot_number: number; duration_seconds?: number | null; }
 export function layoutVoiceover<T extends TimedShot>(shots: T[], durations: Record<number, number>) {
@@ -50,7 +55,7 @@ export async function toVoiceWav(input: Blob, startSeconds = 0, trimEndSeconds =
 }
 
 /** The app ZIP writes the MP4 uncompressed; read only that known entry, not arbitrary archives. */
-export async function kitVideo(kit: Blob): Promise<Blob> {
+export async function kitVideo(kit: Blob, format: VideoFormat = 'short'): Promise<Blob> {
   let offset = 0;
   for (let entry = 0; entry < 8 && offset + 30 <= kit.size; entry++) {
     const head = new DataView(await kit.slice(offset, offset + 30).arrayBuffer());
@@ -60,7 +65,7 @@ export async function kitVideo(kit: Blob): Promise<Blob> {
     const start = offset + 30 + nameLen + head.getUint16(28, true);
     if (nameLen > 512 || start + size > kit.size) break;
     const name = await kit.slice(offset + 30, offset + 30 + nameLen).text();
-    if (name === 'narrated-short.mp4' && head.getUint16(8, true) === 0 && size > 0) {
+    if (name === `narrated-${format}.mp4` && head.getUint16(8, true) === 0 && size > 0) {
       return kit.slice(start, start + size, 'video/mp4');
     }
     offset = start + size;

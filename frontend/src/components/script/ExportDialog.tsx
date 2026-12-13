@@ -1,3 +1,4 @@
+import { VideoFormat, videoFormats } from '../../voiceover';
 import React, { useEffect, useState } from 'react';
 import { NarrationScript, Project, ProjectProductionPackage, ProductionShot } from '../../types';
 import { api } from '../../api/client';
@@ -61,6 +62,8 @@ export const ExportDialog: React.FC<Props> = ({ project, script, pkg, onClose })
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [animatic, setAnimatic] = useState(false);
+  const [format, setFormat] = useState<VideoFormat>('short');
+  const profile = videoFormats[format];
   const [firstShot, setFirstShot] = useState('1');
   const [lastShot, setLastShot] = useState('');
   const [withVoiceover, setWithVoiceover] = useState(false);
@@ -113,17 +116,17 @@ export const ExportDialog: React.FC<Props> = ({ project, script, pkg, onClose })
   const last = Number(lastShot || pkg?.total_shots || 0);
   const validRange = Number.isInteger(first) && Number.isInteger(last) && first >= 1 && last >= first && last <= (pkg?.total_shots || 0);
   const canRenderKit = tools?.available !== false && !(project.language === 'hi' && tools?.hindi_text === false);
-  const selected = validRange && last - first < 24 ? pkg?.shots.slice(first - 1, last) || [] : [];
+  const selected = validRange && last - first < profile.scenes ? pkg?.shots.slice(first - 1, last) || [] : [];
   const selectedTakes: Record<number, File> = {};
   for (const { shot_number } of selected) if (takes[shot_number]) selectedTakes[shot_number] = takes[shot_number];
   const chosen = Object.values(selectedTakes);
-  const tooLarge = chosen.reduce((sum, file) => sum + file.size, 0) > 32 * MIB;
+  const tooLarge = chosen.reduce((sum, file) => sum + file.size, 0) > profile.totalMB * MIB;
   const canAddVoice = selected.length > 0 && chosen.length === selected.length
     && !tooLarge && chosen.every(file => file.size > 0 && file.size <= 8 * MIB);
   const kit: Item = {
     name: withVoiceover ? 'Narrated YouTube recording kit' : 'YouTube recording kit',
-    use: '', ext: 'zip', suffix: withVoiceover ? 'narrated-youtube-kit' : 'youtube-kit',
-    get: () => api.downloadRecordingKit(id, first, last, withVoiceover ? selectedTakes : undefined),
+    use: '', ext: 'zip', suffix: `${withVoiceover ? 'narrated-' : ''}youtube-${format}-kit`,
+    get: () => api.downloadRecordingKit(id, first, last, withVoiceover ? selectedTakes : undefined, format),
   };
 
   return (
@@ -135,8 +138,15 @@ export const ExportDialog: React.FC<Props> = ({ project, script, pkg, onClose })
         {pkg && pkg.total_shots > 0 && (
           <section className="space-y-3">
             <h3>YouTube recording kit</h3>
-            <p className="meta">A vertical MP4, timed script, draft captions and source credits. Choose up to 24 shots and 3 minutes, including credits.</p>
+            <p className="meta">An MP4, timed script, draft captions and source credits. Choose up to {profile.scenes} shots and {profile.minutes} minutes, including credits.</p>
             <div className="flex flex-wrap items-end gap-3">
+              <label className="text-sm">Video format
+                <select className="field mt-1 block" value={format} disabled={busy !== null}
+                  onChange={e => { setFormat(e.target.value as VideoFormat); setError(null); }}>
+                  <option value="short">Short · 9:16</option>
+                  <option value="long">Long-form · 16:9</option>
+                </select>
+              </label>
               <label className="text-sm">First shot
                 <input className="field mt-1 block w-24" type="number" min={1} max={pkg.total_shots} value={firstShot} disabled={busy !== null} onChange={e => setFirstShot(e.target.value)} />
               </label>
@@ -161,8 +171,8 @@ export const ExportDialog: React.FC<Props> = ({ project, script, pkg, onClose })
                       return next;
                     })} />)}
                 </ul>
-                <p className="meta">{chosen.length} of {selected.length} takes added. Up to 8 MB per take, 32 MB total.</p>
-                {tooLarge && <p className="text-sm text-warn">These recordings exceed 32 MB total. Use smaller files or select fewer shots.</p>}
+                <p className="meta">{chosen.length} of {selected.length} takes added. Up to 8 MB per take, {profile.totalMB} MB total.</p>
+                {tooLarge && <p className="text-sm text-warn">These recordings exceed {profile.totalMB} MB total. Use smaller files or select fewer shots.</p>}
               </div>
             )}
             <button className="btn" disabled={!selected.length || !canRenderKit || busy !== null || (withVoiceover && !canAddVoice)} onClick={() => run(kit, false)}>

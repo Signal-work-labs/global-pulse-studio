@@ -1780,7 +1780,9 @@ async def _read_voiceover(request: Request, plan) -> dict[int, bytes] | None:
 
     # Limit the complete upload even for requests without Content-Length.
     received = 0
-    max_body = recording_kit.MAX_UPLOAD_BYTES + 64 * 1024
+    _, _, max_upload = recording_kit.limits(plan["format"])
+    max_body = max_upload + 64 * 1024
+    too_large = f"Voiceover uploads can total up to {max_upload // (1024 * 1024)} MB."
 
     async def bounded_stream():
         nonlocal received
@@ -1796,7 +1798,7 @@ async def _read_voiceover(request: Request, plan) -> dict[int, bytes] | None:
                 raise MultiPartException("Voiceover upload was interrupted. Try again.") from exc
             received += len(chunk)
             if received > max_body:
-                raise MultiPartException("Voiceover uploads can total up to 32 MB.")
+                raise MultiPartException(too_large)
             yield chunk
 
     expected = {str(s["shot"]["shot_number"]) for s in plan["scenes"]}
@@ -1816,8 +1818,8 @@ async def _read_voiceover(request: Request, plan) -> dict[int, bytes] | None:
             if upload.size > recording_kit.MAX_TAKE_BYTES:
                 raise HTTPException(status_code=413, detail=f"Shot {key}: the recording must be 8 MB or smaller.")
             takes[int(key)] = await upload.read()
-        if sum(map(len, takes.values())) > recording_kit.MAX_UPLOAD_BYTES:
-            raise HTTPException(status_code=413, detail="Voiceover uploads can total up to 32 MB.")
+        if sum(map(len, takes.values())) > max_upload:
+            raise HTTPException(status_code=413, detail=too_large)
         return takes
     finally:
         await form.close()
@@ -1829,14 +1831,15 @@ async def download_recording_kit(
     request: Request,
     first_shot: int = Query(1, ge=1),
     last_shot: Optional[int] = Query(None, ge=1),
+    format: recording_kit.KitFormat = Query("short"),
     db: AsyncSession = Depends(get_db),
 ):
-    """Create a silent or narrated Short. Uploaded takes are not stored on the project."""
+    """Create a portrait Short or landscape video. Takes are not stored on the project."""
     project = await _get_scripted_project_or_404(db, project_id)
     language, filename = project.language or "en", f"{project.working_slug}-youtube-kit.zip"
     package = production.build_production_package(project.script, assets=project.media_assets)
     try:
-        plan = recording_kit.make_plan(package, project.script.content, first_shot, last_shot)
+        plan = recording_kit.make_plan(package, project.script.content, first_shot, last_shot, format)
     except recording_kit.KitError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     if _recording_kit_lock.locked():
@@ -1866,6 +1869,8 @@ async def download_recording_kit(
         raise HTTPException(status_code=500, detail="Could not render the recording kit. Try a shorter selection or check the server log.")
     if takes is not None:
         filename = f"{project.working_slug}-narrated-youtube-kit.zip"
+    if format == "long":
+        filename = filename.replace("-youtube-kit.zip", "-long-youtube-kit.zip")
     return Response(content=result, media_type="application/zip", headers={
         "Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store",
     })
