@@ -100,6 +100,10 @@ A script can only be as long as its reports allow: two short reports won't fill 
 - On a line that needs a source, **Find a source** searches for one and **Add and cite** attaches it. On a weak line, **Suggest a fix** proposes a wording its sources support, for you to review and save.
 - **Check unchecked lines** checks only new and edited lines.
 
+### Prepare a YouTube Short or Instagram Reel
+
+Open **Script → Prepare post** after exporting or editing the finished vertical MP4. Preview it locally, choose a platform, then edit the title or caption, source and visual credits, and hashtags. The flow keeps separate text for YouTube and Instagram, validates the vertical format and duration for this workflow, and requires a final review before opening the platform. Copy or download the post notes and complete the upload there. Global Pulse never sends a video to either platform from this screen. Drafts stay open within the current Script screen; they are not saved to your account.
+
 ### India source desk and evidence review
 
 For India coverage, open **India source desk** under the script’s reports. The **Historical event worksheet** there separates the timeline, evidence for and against a theory, and unresolved questions. Notes stay in the current draft until you download them; use primary documents rather than counting repeated articles as independent evidence.
