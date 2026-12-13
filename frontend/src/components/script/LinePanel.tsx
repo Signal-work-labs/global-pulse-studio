@@ -92,6 +92,11 @@ export const LinePanel: React.FC<Props> = ({ act, line, beat, sources, shot, sta
         <div className="space-y-2 text-sm">
           {trust ? (trust !== (beat.support && VERDICTS[beat.support.verdict]) && <Status {...trust} />) : <p className="text-muted">{beat.kind === 'analysis' ? 'Analysis: say it as a viewpoint.' : 'Transition: no source needed.'}</p>}
           {beat.issues?.map((x, i) => <p key={i} className="text-warn">{x}</p>)}
+          {beat.claim_stage && <div className="space-y-1 rounded border border-line p-3">
+            <p className="font-semibold capitalize">Infrastructure stage: {beat.claim_stage.stage}</p>
+            {beat.claim_stage.quote && <blockquote className="border-l border-edge pl-2">{beat.claim_stage.quote}</blockquote>}
+            {beat.claim_stage.source_id && <p className="meta">Passage from {beat.claim_stage.source_id}. Check that the full passage refers to the same project.</p>}
+          </div>}
           {beat.support && <Verdict result={beat.support} sources={byId} />}
         </div>
         {!!beat.history?.length && (

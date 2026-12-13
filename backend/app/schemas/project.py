@@ -120,6 +120,12 @@ class ScriptResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class ClaimStageEvidence(BaseModel):
+    stage: Literal["announced", "approved", "awarded", "completed"]
+    source_id: Annotated[str, StringConstraints(max_length=50)] = ""
+    quote: Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)] = ""
+
+
 class ScriptLine(BaseModel):
     kind: Literal["fact", "analysis", "transition"]
     narration: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=5000)]
@@ -131,10 +137,12 @@ class ScriptLineSeen(BaseModel):
     kind: str
     narration: str
     citations: List[str] = []
+    claim_stage: Optional[ClaimStageEvidence] = None
 
 
 class ScriptLineUpdate(ScriptLine):
     expected: ScriptLineSeen
+    claim_stage: Optional[ClaimStageEvidence] = None
 
 
 class ReportFind(BaseModel):

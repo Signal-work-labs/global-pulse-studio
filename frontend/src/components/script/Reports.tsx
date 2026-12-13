@@ -4,6 +4,7 @@ import { api } from '../../api/client';
 import { useFeatures } from '../../features';
 import { PrimarySources } from '../research/ClaimFindings';
 import { Alert, Ext, plural } from '../ui';
+import { IndiaResearch } from './IndiaResearch';
 
 // Below this much reporting a full-length script can't be written without padding.
 const THIN_WORDS = 1500;
@@ -70,6 +71,7 @@ export const Reports: React.FC<Props> = ({ projectId, topic, onAdded }) => {
           {busy === 'find' ? 'Searching…' : 'Find reports with AI'}
         </button>
       </form>
+      <IndiaResearch key={projectId} topic={topic} />
       {found && <PrimarySources found={found} attached={articles.map((r) => r.url || '')} busy={busy !== null} onAdd={(link) => add(link)} add={['Add report', 'Added']} />}
     </section>
   );

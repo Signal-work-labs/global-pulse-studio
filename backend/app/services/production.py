@@ -15,6 +15,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from app.services import claim_stage
 from app.services.scriptwriter import NEEDS_SOURCE, WORDS_PER_MINUTE
 
 GOVERNANCE_STATE_CONTROLLED = "state_controlled"
@@ -232,7 +233,10 @@ def build_production_package(
             narration = beat.get("narration") or ""
             citations = _resolve_citations(beat.get("citations") or [], by_id)
             needs_source = NEEDS_SOURCE in narration
-            included_in_timeline = not needs_source
+            stage_issue = claim_stage.issue(beat, by_id)
+            included_in_timeline = not needs_source and not stage_issue
+            if stage_issue:
+                warnings.append(f"Shot {shot_number}: {stage_issue}")
 
             unknown = [c["id"] for c in citations if not c.get("found")]
             state_controlled = [c["id"] for c in citations if c.get("governance_type") == GOVERNANCE_STATE_CONTROLLED]
