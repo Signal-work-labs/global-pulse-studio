@@ -100,9 +100,11 @@ A script can only be as long as its reports allow: two short reports won't fill 
 - On a line that needs a source, **Find a source** searches for one and **Add and cite** attaches it. On a weak line, **Suggest a fix** proposes a wording its sources support, for you to review and save.
 - **Check unchecked lines** checks only new and edited lines.
 
-### Record your own voice on the timeline
+### Edit and narrate a video cut
 
-Open **Script → Timeline**. **Short** makes a 1080 × 1920 cut up to 3 minutes / 24 scenes. **Long-form** makes a 1920 × 1080 cut up to 15 minutes / 80 scenes. Both limits include the five-second credit slate. Switching formats keeps your takes. Select the scenes, choose one picture/voice slot, and either record into your mic or add a WAV, MP3, or M4A take. Use the scene preview and trim controls to review or remove dead air. Longer takes extend the shot and shift the later cues. **Render narrated video** uses the same source checks as the recording kit. Preview the MP4, download it with its draft captions, or send it straight to **Prepare post**. Takes are temporary browser drafts; recording needs microphone permission on HTTPS or localhost.
+Open **Script → Timeline**. Select a scene on the picture track, move it earlier or later, leave it out of the cut, or set its length. **Manage included scenes** can bring omitted scenes back. These edits do not alter the script or source links. **Short** makes a 1080 × 1920 cut up to 3 minutes / 24 scenes. **Long-form** makes a 1920 × 1080 cut up to 15 minutes / 80 scenes. Both limits include the five-second credit slate.
+
+Record into your mic or add a WAV, MP3, or M4A take for any scene. Longer takes extend that scene instead of being cut or sped up. **Render cut** works with or without voiceover and uses the same evidence checks as the recording kit. Once rendered, selecting a scene seeks to it in the preview. Download the MP4, draft captions and source credits together, or move the MP4 to **Prepare post**. Cut edits and takes are temporary browser state. Recording needs microphone permission on HTTPS or localhost.
 
 ### Prepare a YouTube video or Instagram Reel
 

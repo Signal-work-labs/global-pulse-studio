@@ -36,6 +36,7 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
   const [aiNarration, setAiNarration] = useState(false);
   const [checks, setChecks] = useState<boolean[]>([false, false, false]);
   const heading = useRef<HTMLHeadingElement>(null);
+  const previousImport = useRef<File>();
   const current = editions[platform];
   const tags = cleanHashtags(current.tags);
   const text = postCopy(current.description, credits, tags, aiNarration);
@@ -63,7 +64,11 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
       setChecks([false, false, false]);
       setError('');
       setStep(0);
+    } else if (previousImport.current && file === previousImport.current) {
+      setFile(undefined); setMeta(null); setChecks([false, false, false]); setError(''); setStep(0);
     }
+    previousImport.current = imported;
+  // Only changes in the timeline handoff should reset the import.
   }, [imported]);
   const reset = () => setChecks([false, false, false]);
   const update = (field: keyof typeof current, value: string) => {

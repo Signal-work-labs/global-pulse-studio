@@ -7,11 +7,20 @@ export const videoFormats = {
   long: { label: 'Long-form', aspect: '16:9', minutes: 15, scenes: 80, totalMB: 48 },
 } as const;
 
+export type CutScene = [shotNumber: number, frames: number | null];
+
+export function moveScene(order: number[], from: number, to: number) {
+  if (from < 0 || from >= order.length || to < 0 || to >= order.length || to === from) return order;
+  const next = [...order];
+  next.splice(to, 0, ...next.splice(from, 1));
+  return next;
+}
+
 interface TimedShot { shot_number: number; duration_seconds?: number | null; }
-export function layoutVoiceover<T extends TimedShot>(shots: T[], durations: Record<number, number>) {
+export function layoutVoiceover<T extends TimedShot>(shots: T[], durations: Record<number, number>, overrides: Record<number, number> = {}) {
   let start = 0;
   return shots.map(shot => {
-    const planned = Math.max(FPS, Math.ceil((shot.duration_seconds || 0) * FPS - 1e-6));
+    const planned = overrides[shot.shot_number] ?? Math.max(FPS, Math.ceil((shot.duration_seconds || 0) * FPS - 1e-6));
     const take = Math.max(0, Math.ceil((durations[shot.shot_number] || 0) * FPS - 1e-6));
     const frames = Math.max(planned, take);
     const scene = { shot, start, frames, planned, take };
@@ -55,7 +64,7 @@ export async function toVoiceWav(input: Blob, startSeconds = 0, trimEndSeconds =
 }
 
 /** The app ZIP writes the MP4 uncompressed; read only that known entry, not arbitrary archives. */
-export async function kitVideo(kit: Blob, format: VideoFormat = 'short'): Promise<Blob> {
+export async function kitVideo(kit: Blob, format: VideoFormat = 'short', narrated = true): Promise<Blob> {
   let offset = 0;
   for (let entry = 0; entry < 8 && offset + 30 <= kit.size; entry++) {
     const head = new DataView(await kit.slice(offset, offset + 30).arrayBuffer());
@@ -65,7 +74,7 @@ export async function kitVideo(kit: Blob, format: VideoFormat = 'short'): Promis
     const start = offset + 30 + nameLen + head.getUint16(28, true);
     if (nameLen > 512 || start + size > kit.size) break;
     const name = await kit.slice(offset + 30, offset + 30 + nameLen).text();
-    if (name === `narrated-${format}.mp4` && head.getUint16(8, true) === 0 && size > 0) {
+    if (name === `${narrated ? "narrated" : "silent"}-${format}.mp4` && head.getUint16(8, true) === 0 && size > 0) {
       return kit.slice(start, start + size, 'video/mp4');
     }
     offset = start + size;
