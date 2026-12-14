@@ -116,3 +116,13 @@ export function narrationSeconds(text: string, wordsPerMinute = 145): number {
   const wordCount = text.trim().split(/\s+/).filter(Boolean).length;
   return Math.ceil(wordCount / (wordsPerMinute > 0 ? wordsPerMinute : 145) * 60);
 }
+
+
+export function sceneReadiness(visual: boolean, take: boolean, sources: 'blocked' | 'unchecked' | 'ok') {
+  const gaps: { label: string; blocksExport?: boolean }[] = [];
+  if (sources === 'blocked') gaps.push({ label: 'Sources need review', blocksExport: true });
+  else if (sources === 'unchecked') gaps.push({ label: 'Sources not checked' });
+  if (!visual) gaps.push({ label: 'No visual' });
+  if (!take) gaps.push({ label: 'No take' });
+  return gaps;
+}

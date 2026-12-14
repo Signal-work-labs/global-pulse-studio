@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { kitVideo, layoutVoiceover, monoWav, moveScene } from './voiceover.ts';
+import { kitVideo, layoutVoiceover, monoWav, moveScene, sceneReadiness } from './voiceover.ts';
 
 test('narration extends only its scene and shifts subsequent cues in whole frames', () => {
   const shots = [{shot_number:4,duration_seconds:1.01},{shot_number:5,duration_seconds:2.1}];
@@ -64,4 +64,15 @@ test('readable scene scripts follow current cut order and keep picture cues sepa
   assert.equal(sceneAtFrame(scenes,150),undefined);
   assert.ok(timelineTicks(1800,48).length > timelineTicks(1800,12).length);
   assert.equal(narrationSeconds('one two three four five',150),2);
+});
+
+
+test('scene gaps distinguish export blockers from optional picture and voice', () => {
+  assert.deepEqual(sceneReadiness(false, false, 'blocked'), [
+    { label: 'Sources need review', blocksExport: true }, { label: 'No visual' }, { label: 'No take' },
+  ]);
+  assert.deepEqual(sceneReadiness(true, false, 'unchecked'), [
+    { label: 'Sources not checked' }, { label: 'No take' },
+  ]);
+  assert.deepEqual(sceneReadiness(true, true, 'ok'), []);
 });

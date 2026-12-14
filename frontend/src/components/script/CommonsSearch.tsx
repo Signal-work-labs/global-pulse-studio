@@ -6,10 +6,11 @@ interface Props {
   projectId: string;
   disabled: boolean;
   replacing: boolean;
+  inline?: boolean;
   onStage: (title: string) => void;
 }
 
-export function CommonsSearch({ projectId, disabled, replacing, onStage }: Props) {
+export function CommonsSearch({ projectId, disabled, replacing, inline, onStage }: Props) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<CommonsStill[] | null>(null);
   const [searching, setSearching] = useState(false);
@@ -38,12 +39,12 @@ export function CommonsSearch({ projectId, disabled, replacing, onStage }: Props
   }
 
   return (
-    <details className="space-y-3 rounded-md border border-line p-3">
+    <details className={inline ? "space-y-3" : "space-y-3 rounded-md border border-line p-3"}>
       <summary className="cursor-pointer text-sm font-semibold text-accent">Find real images</summary>
       <form className="space-y-2" onSubmit={search}>
         <label className="block text-sm font-medium">
           Search Wikimedia Commons
-          <input className="input mt-1 w-full" value={query} maxLength={100}
+          <input className="field mt-1 w-full" value={query} maxLength={100}
             placeholder="Event, location, year" onChange={(e) => setQuery(e.target.value)} />
         </label>
         <p className="meta">Only the words you type are sent to Commons. Verify the date, place and usage terms on the source page.</p>
