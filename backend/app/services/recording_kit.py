@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import io
+from array import array
 import json
 import math
 import subprocess
+import sys
 import tempfile
 import zipfile
 from typing import Literal
@@ -147,7 +149,7 @@ def _documents(plan, missing):
             "adjust them after recording. The last five seconds are for credits.", ""]
     if plan.get("narrated"):
         read[2:5] = ["Your recorded takes start at the cues below. Longer takes extend their shots.",
-                     "The captions use the script, not a transcription. Review them before uploading.",
+                     "Voiceover levels are balanced without changing timing. Captions follow the script, not a transcription.",
                      "The last five seconds are silent for credits."]
     if silent := plan.get("silent_scenes"):
         read.extend(["No voiceover was added for these scenes: " + ", ".join(map(str, silent)), ""])
@@ -180,81 +182,105 @@ def _documents(plan, missing):
     return "\n".join(read) + "\n", "\n".join(srt), "\n".join(desc) + "\n"
 
 
-def _portrait(title, scene=None, sources=()):
-    """Keep photos and map legends intact; leave room for mobile playback UI."""
-    from PIL import Image, ImageDraw, ImageOps
+def _staged_visual(shot, bounds):
+    """Fit the whole source, including map legends and original photo edges."""
+    from PIL import Image, ImageOps
 
-    paper = scene is None
-    image = Image.new("RGB", (WIDTH, HEIGHT), render.PAPER if paper else render.GRAPHITE)
-    d = ImageDraw.Draw(image)
-    ink = render.PRINT if paper else render.INK
-    accent = render.PRINT_ACCENT if paper else render.ACCENT
-    d.rectangle((86, 223, 123, 228), fill=accent)
-    d.text((142, 210), "Global Pulse Studio", font=render._font(30, True), fill=ink, anchor="lt")
-    d.line((86, 284, 922, 284), fill=render.RULE if paper else (86, 95, 88), width=2)
-    if paper:
-        d.text((86, 399), "Sources", font=render._font(95, True), fill=ink, anchor="lt")
-        for i, source in enumerate(sources[:6]):
-            d.text((86, 590 + i*106), render._fit(_source_label(source), render._font(37), 830),
-                   font=render._font(37), fill=ink, anchor="lt")
-        if len(sources) > 6:
-            d.text((86, 1260), "Full credits in the description", font=render._font(33), fill=ink, anchor="lt")
-        return image, True
-
-    shot = scene["shot"]
-    heading = title if scene["start"] == 0 else (_text(shot.get("act_title")) or title)
-    for i, line in enumerate(render._limited_lines(heading, 85, 825, 3, bold=True)):
-        d.text((86, 426 + i*98), line, font=render._font(85, True), fill=ink, anchor="lt")
-    media = shot.get("media_asset") or {}
-    raw = None
-    if path := media.get("file_path"):
+    if path := (shot.get("media_asset") or {}).get("file_path"):
         try:
             with Image.open(path) as asset:
-                raw = ImageOps.contain(ImageOps.exif_transpose(asset).convert("RGB"), (836, 720))
-        except (OSError, ValueError, Image.DecompressionBombError):
-            raw = None
-    if raw is not None:
-        y = 786
-        image.paste(raw, (86 + (836 - raw.width)//2, y))
-        credit = _text(media.get("source_credit"))
-        if credit:
-            for i,line in enumerate(render._limited_lines(credit, 27, 825, 2)):
-                d.text((86, y+raw.height+22+i*38), line, font=render._font(27), fill=render.MUTED, anchor="lt")
-    else:
-        # An editorial title card is a deliberate fallback, not footage of the event.
-        d.line((86, 864, 922, 864), fill=(86, 95, 88), width=2)
-        d.text((86, 924), f"SHOT {shot['shot_number']:02d}", font=render._font(36, True), fill=accent, anchor="lt")
-    return image, raw is not None
-
-
-def _landscape(title, scene):
-    """Compose for a 16:9 frame without cropping archival images or map legends."""
-    from PIL import Image, ImageDraw, ImageOps
-
-    shot = scene["shot"]
-    image = Image.new("RGB", (render.WIDTH, render.HEIGHT), render.GRAPHITE)
-    d = ImageDraw.Draw(image)
-    d.rectangle((96, 80, 140, 86), fill=render.ACCENT)
-    d.text((160, 69), "Global Pulse Studio", font=render._font(32, True), fill=render.INK, anchor="lt")
-    d.line((96, 143, 1824, 143), fill=(86, 95, 88), width=2)
-    d.text((96, 294), f"SCENE {shot['shot_number']:02d}", font=render._font(29, True), fill=render.ACCENT, anchor="lt")
-    heading = title if scene["start"] == 0 else (_text(shot.get("act_title")) or title)
-    media = shot.get("media_asset") or {}
-    raw = None
-    if path := media.get("file_path"):
-        try:
-            with Image.open(path) as asset:
-                raw = ImageOps.contain(ImageOps.exif_transpose(asset).convert("RGB"), (1072, 690))
+                source = ImageOps.exif_transpose(asset).convert("RGB")
+                return ImageOps.contain(source, bounds, Image.Resampling.LANCZOS)
         except (OSError, ValueError, Image.DecompressionBombError):
             pass
-    for i, line in enumerate(render._limited_lines(heading, 63 if raw else 84, 600 if raw else 1500, 5, bold=True)):
-        d.text((96, 377 + i*77), line, font=render._font(63 if raw else 84, True), fill=render.INK, anchor="lt")
-    if raw is not None:
-        image.paste(raw, (752 + (1072 - raw.width)//2, 197 + (690 - raw.height)//2))
-        credit = _text(media.get("source_credit"))
-        for i, line in enumerate(render._limited_lines(credit, 26, 1072, 2)) if credit else ():
-            d.text((752, 912+i*35), line, font=render._font(26), fill=render.MUTED, anchor="lt")
-    return image, raw is not None
+    return None
+
+
+def _scene_frame(title, scene, wide, language):
+    """Lead with the picture, not a repeated headline. Keep UI-safe space on shorts."""
+    from PIL import Image, ImageDraw
+
+    hi = language == "hi"
+    size = (render.WIDTH, render.HEIGHT) if wide else (WIDTH, HEIGHT)
+    x, top, right, bottom = (96, 128, 1824, 908) if wide else (72, 316, 936, 1432)
+    visual = _staged_visual(scene["shot"], (right - x, bottom - top))
+    image = Image.new("RGB", size, render.BLACK if visual is not None else render.GRAPHITE)
+    draw = ImageDraw.Draw(image)
+    label_y = 68 if wide else 215
+    draw.rectangle((x, label_y + 10, x + 30, label_y + 14), fill=render.ACCENT)
+    heading = (title if scene["start"] == 0 else _text(scene["shot"].get("act_title"))) or title
+    if visual is not None:
+        left = x + (right - x - visual.width) // 2
+        y = top + (bottom - top - visual.height) // 2
+        image.paste(visual, (left, y))
+        draw.text((x + 48, label_y), render._fit(heading, render._font(30, True), right - x - 48),
+                  font=render._font(30, True), fill=render.INK, anchor="lt")
+        credit = _text((scene["shot"].get("media_asset") or {}).get("source_credit"))
+        if credit:
+            lines = render._limited_lines(credit, 25 if wide else 26, right - x, 2)
+            render._lines(draw, lines, x, min(y + visual.height + 20, bottom + 20), 25 if wide else 26,
+                          render.MUTED, step=34)
+    else:
+        # A planned shot without footage should never look like archival evidence.
+        label = "दृश्य चाहिए" if hi else "VISUAL NEEDED"
+        draw.text((x + 48, label_y), label, font=render._font(30, True), fill=render.ACCENT, anchor="lt")
+        draw.line((x, top, right, top), fill=(86, 95, 88), width=2)
+        lines = render._limited_lines(heading, 78, right - x, 3, bold=True)
+        cursor = render._lines(draw, lines, x, top + 96, 78, render.INK, bold=True, step=102)
+        cue = _text(scene["shot"].get("broll"))
+        if cue:
+            lines = render._limited_lines(cue, 38, right - x, 3)
+            render._lines(draw, lines, x, cursor + 42, 38, render.MUTED, step=54)
+    return image, visual is not None
+
+
+def _portrait_credits(sources, language):
+    from PIL import Image, ImageDraw
+
+    hi = language == "hi"
+    image = Image.new("RGB", (WIDTH, HEIGHT), render.PAPER)
+    d = ImageDraw.Draw(image)
+    d.rectangle((72, 225, 111, 230), fill=render.PRINT_ACCENT)
+    d.text((131, 211), "Global Pulse Studio", font=render._font(30, True), fill=render.PRINT, anchor="lt")
+    d.line((72, 283, 936, 283), fill=render.RULE, width=2)
+    d.text((72, 373), "स्रोत" if hi else "Sources", font=render._font(86, True),
+           fill=render.PRINT, anchor="lt")
+    for i, source in enumerate(sources[:5]):
+        lines = render._limited_lines(_source_label(source), 35, 807, 2)
+        render._lines(d, lines, 72, 542 + i * 126, 35, render.PRINT, step=49)
+    if len(sources) > 5:
+        more = "पूरे स्रोत विवरण में हैं" if hi else "Full sources in the description"
+        d.text((72, 1230), more, font=render._font(34), fill=render.PRINT_MUTED, anchor="lt")
+    return image
+
+
+def _level_take(pcm: bytes) -> bytes:
+    """Narrow level differences between takes, with headroom and no timing changes."""
+    if not pcm:
+        return pcm
+    samples = array("h")
+    samples.frombytes(pcm)
+    if sys.byteorder != "little":
+        samples.byteswap()
+    # Measure only active samples so pauses and trimmed room noise do not drive the gain.
+    active_square, active_count, peak = 0, 0, 0
+    for value in samples:
+        magnitude = abs(value)
+        peak = max(peak, magnitude)
+        if magnitude >= 328:  # -40 dBFS
+            active_square += value * value
+            active_count += 1
+    if not active_count:
+        return pcm
+    rms = math.sqrt(active_square / active_count)
+    gain = min(2.0, 32768 * 10 ** (-20 / 20) / rms, 26028 / peak)  # +6 dB max, -2 dBFS peak
+    edge = min(len(samples) // 2, SAMPLE_RATE // 200)  # 5 ms to avoid clicks at cut boundaries
+    for i, value in enumerate(samples):
+        envelope = min(1.0, min(i, len(samples) - 1 - i) / edge) if edge else 1.0
+        samples[i] = round(value * gain * envelope)
+    if sys.byteorder != "little":
+        samples.byteswap()
+    return samples.tobytes()
 
 
 def _decode_take(ffmpeg: str, number: int, data: bytes, path: Path) -> bytes:
@@ -306,7 +332,7 @@ def _assemble_voiceover(ffmpeg: str, plan, takes: dict[int, bytes], path: Path):
                                "Use a shorter take or a smaller shot range.")
             scenes.append({**scene, "start": cursor, "frames": frames,
                            "audio_seconds": len(pcm) / (SAMPLE_RATE * 2)})
-            mix.write(pcm)
+            mix.write(_level_take(pcm))
             mix.write(bytes(frames * BYTES_PER_FRAME - len(pcm)))
             cursor += frames
         mix.write(bytes(CREDIT_FRAMES * BYTES_PER_FRAME))
@@ -318,7 +344,8 @@ def render_zip(plan, language: str, takes: dict[int, bytes] | None = None) -> by
     if not status["available"]:
         raise render.RenderUnavailable(status["missing"])
     labels = [plan["title"]] + [_source_label(s) for s in plan["sources"]]
-    labels += [_text(s["shot"].get("act_title")) for s in plan["scenes"]]
+    labels += [_text(s["shot"].get(key)) for s in plan["scenes"] for key in ("act_title", "broll")]
+    labels += [s["narration"] for s in plan["scenes"]]
     labels += [_text((s["shot"].get("media_asset") or {}).get("source_credit")) for s in plan["scenes"]]
     if (language == "hi" or any(render.has_devanagari(text) for text in labels)) and not status["hindi_text"]:
         raise render.RenderUnavailable(["FriBiDi (needed to draw Hindi text)"])
@@ -336,17 +363,18 @@ def render_zip(plan, language: str, takes: dict[int, bytes] | None = None) -> by
                 image = render._end_card([s["shot"] for s in plan["scenes"]],
                                          render.LABELS.get(language, render.LABELS["en"]))
                 has_visual = True
-            elif wide:
-                image, has_visual = _landscape(plan["title"], scene)
+            elif scene is None:
+                image, has_visual = _portrait_credits(plan["sources"], language), True
             else:
-                image, has_visual = _portrait(plan["title"], scene, plan["sources"])
+                image, has_visual = _scene_frame(plan["title"], scene, wide, language)
             if scene is not None and not has_visual:
                 missing.append(scene["shot"]["shot_number"])
             frame = root / f"frame-{i}.png"
             image.save(frame)
             render._run([ffmpeg, "-nostdin", "-y", "-loglevel", "error", "-loop", "1", "-framerate", str(render.FPS),
                          "-i", str(frame), "-frames:v", str(frames), "-an", "-c:v", "libx264", "-preset",
-                         "ultrafast", "-crf", "23", "-maxrate", "1500k", "-bufsize", "3000k", "-pix_fmt", "yuv420p",
+                         "veryfast", "-tune", "stillimage", "-crf", "20", "-maxrate", "4500k", "-bufsize", "9000k",
+                         "-pix_fmt", "yuv420p",
                          str(root / f"part-{i}.mp4")])
         concat = root / "segments.txt"
         concat.write_text("".join(f"file 'part-{i}.mp4'\n" for i in range(len(entries))), encoding="utf-8")
@@ -361,6 +389,16 @@ def render_zip(plan, language: str, takes: dict[int, bytes] | None = None) -> by
                          "-movflags", "+faststart", str(narrated)])
             video = narrated
         read, srt, desc = _documents(plan, missing)
+        if plan["edited"] and srt.strip():
+            captions = root / "captions.srt"
+            captions.write_text(srt, encoding="utf-8")
+            captioned = root / "captioned.mp4"
+            render._run([ffmpeg, "-nostdin", "-y", "-loglevel", "error", "-i", str(video),
+                         "-i", str(captions), "-map", "0:v", "-map", "0:a?", "-map", "1:s",
+                         "-c", "copy", "-c:s", "mov_text", "-disposition:s:0", "0",
+                         "-metadata:s:s:0", f"language={'hin' if language == 'hi' else 'eng'}",
+                         "-movflags", "+faststart", str(captioned)])
+            captioned.replace(video)
         result = io.BytesIO()
         with zipfile.ZipFile(result, "w", compression=zipfile.ZIP_DEFLATED) as kit:
             kit.write(video, video.name, compress_type=zipfile.ZIP_STORED)
