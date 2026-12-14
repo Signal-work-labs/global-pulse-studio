@@ -106,6 +106,8 @@ Open **Script → Timeline**. Use the scene bin or either track to select a scen
 
 Record into your mic or add a WAV, MP3, or M4A take for any scene. Longer takes extend that scene instead of being cut or sped up. **Render cut** works with or without voiceover and uses the same evidence checks as the recording kit. Once rendered, selecting a scene seeks to it in the preview. Download the MP4, draft captions and source credits together, or move the MP4 to **Prepare post**. Cut edits and takes are temporary browser state. Recording needs microphone permission on HTTPS or localhost.
 
+The timeline export puts staged pictures first and fits the whole visual without cropping it. Missing artwork is labeled **Visual needed**. Voiceover levels are balanced between scenes without changing timing. The MP4 includes a selectable draft caption track, and the package still includes a separate SRT for editing or uploading. Review captions against the recording before publishing.
+
 ### Prepare a YouTube video or Instagram Reel
 
 Open **Script → Prepare post** after exporting or editing the finished MP4. Widescreen cuts go to the YouTube long-form flow; vertical cuts can go to YouTube Shorts or Instagram Reels. Preview it locally, choose a platform, then edit the title or caption, source and visual credits, and hashtags. The flow keeps separate text for YouTube and Instagram, validates the aspect ratio and short-form duration for this workflow, and requires a final review before opening the platform. Copy or download the post notes and complete the upload there. Global Pulse never sends a video to either platform from this screen. Drafts stay open within the current Script screen; they are not saved to your account.

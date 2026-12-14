@@ -194,6 +194,40 @@ async def test_voiceover_errors_do_not_break_silent_export(client, db_session, t
     assert (await client.post(single)).status_code == 200
 
 
+@pytest.mark.parametrize("wide", [False, True])
+def test_picture_first_layout_keeps_both_edges_and_has_honest_missing_state(tmp_path, wide):
+    image = Image.new("RGB", (1200, 600), "red")
+    image.paste("blue", (600, 0, 1200, 600))
+    path = tmp_path / "evidence.png"
+    image.save(path)
+    scene = {"start": 0, "shot": {"shot_number": 1, "media_asset": {
+        "file_path": str(path), "source_credit": "Example credit",
+    }}}
+    frame, present = recording_kit._scene_frame("Test story", scene, wide, "en")
+    assert present
+    assert frame.size == ((1920, 1080) if wide else (1080, 1920))
+    # Each outer edge of the artwork is intact. The area below stays clear for credits/captions.
+    y = 518 if wide else 874
+    assert frame.getpixel((180 if wide else 72, y)) == (255, 0, 0)
+    assert frame.getpixel((1739 if wide else 935, y)) == (0, 0, 255)
+    assert not recording_kit._scene_frame("Test story", {"start": 0, "shot": {}}, wide, "en")[1]
+
+
+def test_voice_leveling_preserves_pcm_length_and_balances_takes():
+    from struct import pack, unpack
+
+    quiet = [2048, -2048] * 2048
+    loud = [10000, -10000] * 2048
+    for values in (quiet, loud):
+        audio = pack(f"<{len(values)}h", *values)
+        out = recording_kit._level_take(audio)
+        assert len(out) == len(audio)
+        levels = unpack(f"<{len(values)}h", out)
+        assert levels[0] == levels[-1] == 0
+        assert abs(levels[1024]) == pytest.approx(3277, abs=1)
+    assert recording_kit._level_take(bytes(8192)) == bytes(8192)
+
+
 def test_voiceover_cannot_extend_past_short_limit(tmp_path, monkeypatch):
     p, c = _package()
     plan = recording_kit.make_plan(p, c, 1, 1)
@@ -281,6 +315,11 @@ async def test_edited_video_renders_in_new_order_and_uses_only_the_uploaded_take
         assert "Read the second line." not in captions
         video = tmp_path / "reordered.mp4"
         video.write_bytes(archive.read("narrated-long.mp4"))
+    embedded = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-map", "0:s:0", "-f", "srt", "pipe:1"],
+                              capture_output=True, text=True, check=True).stdout
+    assert "00:00:03,000 --> 00:00:05,250" in embedded
+    assert "Read this line now." in embedded
+    assert "Read the second line." not in embedded
     decoded = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-map", "0:a", "-f", "s16le", "pipe:1"],
                              capture_output=True, check=True).stdout
     import struct
