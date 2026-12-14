@@ -49,3 +49,19 @@ test('the cut preview can read a silent video from the kit', async () => {
   assert.equal((await kitVideo(zip, 'long', false)).size, 1);
   await assert.rejects(kitVideo(zip, 'long'), /Couldn’t open/);
 });
+
+test('readable scene scripts follow current cut order and keep picture cues separate', async () => {
+  const { sceneScript, sceneAtFrame, timelineTicks, narrationSeconds } = await import('./voiceover.ts');
+  const scenes = [
+    {start: 0, frames: 60, shot:{shot_number: 3, narration:'First in the cut.', broll:'Archive photo'}},
+    {start: 60, frames: 90, shot:{shot_number: 1, narration:'Second in the cut.'}},
+  ];
+  const doc = sceneScript('Sample',scenes);
+  assert.ok(doc.indexOf('Scene 3') < doc.indexOf('Scene 1'));
+  assert.match(doc,/0:00.0 → 0:02.0\n\nFirst in the cut.\n\nPicture cue: Archive photo/);
+  assert.equal(sceneAtFrame(scenes,59)?.shot.shot_number,3);
+  assert.equal(sceneAtFrame(scenes,60)?.shot.shot_number,1);
+  assert.equal(sceneAtFrame(scenes,150),undefined);
+  assert.ok(timelineTicks(1800,48).length > timelineTicks(1800,12).length);
+  assert.equal(narrationSeconds('one two three four five',150),2);
+});

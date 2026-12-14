@@ -1,0 +1,63 @@
+.cut-workspace { @apply min-w-0 space-y-3; }
+.cut-toolbar { @apply flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface px-4 py-3; }
+.cut-main { @apply grid min-w-0 gap-3 xl:grid-cols-[12.5rem_minmax(0,1fr)_minmax(17rem,22rem)]; }
+.cut-bin, .cut-inspector, .cut-monitor { @apply min-w-0 rounded-md border border-line bg-surface; }
+.cut-bin-heading { @apply flex items-center justify-between border-b border-line px-3 py-2; }
+.cut-bin-list { @apply max-h-44 overflow-auto divide-y divide-line xl:max-h-[29rem]; }
+.cut-bin-row { @apply flex w-full min-w-0 items-start gap-2 px-3 py-2.5 text-left text-sm hover:bg-raised disabled:opacity-50; }
+.cut-bin-row[aria-current="true"] { @apply bg-raised text-accent; }
+.cut-bin-row strong, .cut-bin-line { @apply block overflow-hidden text-ellipsis whitespace-nowrap; }
+.cut-bin-line { @apply mt-0.5 text-xs text-muted; }
+.cut-bin-number { @apply min-w-6 pt-0.5 text-xs tabular-nums text-muted; }
+.cut-bin-state { @apply -mt-1 pb-2 pl-11 text-xs text-muted; }
+.cut-restore, .cut-reset { @apply mx-3; }
+.cut-monitor { @apply flex flex-col gap-2 bg-page p-3; }
+.cut-monitor-heading { @apply flex items-baseline justify-between gap-3; }
+.cut-monitor-time { @apply shrink-0 text-xs tabular-nums text-muted; }
+.cut-screen { @apply flex min-w-0 items-center justify-center overflow-hidden rounded-md border border-line bg-ink; height: clamp(12rem, 33vh, 22rem); }
+.cut-screen img, .cut-screen video { @apply h-full max-w-full object-contain; }
+.cut-screen video { width: 100%; }
+.cut-screen[data-format="short"] img { aspect-ratio: 9 / 16; }
+.cut-screen[data-format="long"] img { aspect-ratio: 16 / 9; }
+.cut-screen-empty { @apply grid place-items-center gap-2 px-6 text-center text-sm text-surface; }
+.cut-monitor-controls { @apply flex items-center gap-2; }
+.cut-seek { @apply min-w-0 flex-1; accent-color: theme('colors.accent.DEFAULT'); }
+.cut-preview-hint { @apply px-1 text-sm leading-relaxed text-muted; }
+.cut-inspector { @apply space-y-3 p-3; }
+.cut-inspector-head { @apply flex items-start justify-between gap-2; }
+.cut-narration { @apply max-h-44 overflow-auto whitespace-pre-wrap break-words rounded bg-page p-3 text-base leading-relaxed; }
+.cut-citations { @apply text-sm text-muted; }
+.cut-citations ul { @apply mt-1 list-disc space-y-1 pl-4; }
+.cut-tools, .cut-scene-tools { @apply space-y-2 border-t border-line pt-3; }
+.cut-scene-tools summary { @apply py-1 text-sm font-semibold; }
+.cut-timeline { @apply min-w-0 rounded-md border border-line bg-surface; }
+.cut-timeline-head { @apply flex items-center justify-between border-b border-line px-3 py-1; }
+.cut-track-grid { @apply grid min-w-0 grid-cols-[5.3rem_minmax(0,1fr)] sm:grid-cols-[7.5rem_minmax(0,1fr)]; }
+.cut-lane-labels { @apply grid border-r border-line bg-page text-xs text-muted; grid-template-rows: 1.5rem 3rem 2.5rem; }
+.cut-lane-labels span { @apply flex items-center border-b border-line px-2; }
+.cut-lane-scroll { @apply min-w-0 overflow-x-auto; }
+.cut-lanes { @apply relative; height: 7rem; min-width: 100%; background: linear-gradient(to bottom, theme('colors.page') 0 1.5rem, theme('colors.surface') 1.5rem 4.5rem, theme('colors.page') 4.5rem 7rem); }
+.cut-ruler { @apply absolute inset-x-0 top-0 h-6 border-b border-line; }
+.cut-ruler span { @apply absolute top-0 h-6 border-l border-edge pl-1 text-xs leading-6 tabular-nums text-muted; }
+.cut-clip { @apply absolute flex items-center gap-1 overflow-hidden border border-line px-1.5 text-left text-xs font-medium hover:border-accent disabled:opacity-60;
+  min-width: 1px; border-radius: 3px; }
+.cut-clip[aria-pressed="true"] { @apply border-accent bg-raised text-accent; }
+.cut-clip:focus-visible { outline-offset: -2px; }
+.cut-clip span { @apply min-w-0 flex-1 truncate; }
+.cut-picture-clip { @apply top-7 h-10 bg-surface; }
+.cut-picture-clip img { @apply hidden h-6 w-6 shrink-0 rounded-sm object-cover sm:block; }
+.cut-voice-clip { @apply top-[4.75rem] h-8 whitespace-nowrap bg-page text-muted; }
+.cut-voice-clip.cut-has-take { @apply border-edge bg-raised text-ink; }
+.cut-credits { @apply absolute top-7 h-10 overflow-hidden whitespace-nowrap border border-dashed border-edge px-1.5 text-xs leading-10 text-muted; }
+.cut-playhead { @apply pointer-events-none absolute inset-y-0 z-10 w-px bg-accent; }
+.cut-playhead::before { @apply absolute left-[-3px] top-0 h-2 w-2 rounded-sm bg-accent; content: ""; }
+.cut-status { @apply space-y-1; }
+@media (min-width: 800px) and (max-width: 1279px) {
+  .cut-main { grid-template-columns: minmax(10rem, .7fr) minmax(0, 1.7fr); }
+  .cut-inspector { grid-column: 1 / -1; }
+}
+@media (max-width: 799px) {
+  .cut-monitor { grid-row: 1; }
+  .cut-bin { grid-row: 3; }
+  .cut-inspector { grid-row: 2; }
+}

@@ -10,14 +10,17 @@ import { ScriptState } from './useScript';
 
 const SUMMARY: [string, Tone][] = [['Supported', 'ok'], ['Weak', 'warn'], ['Needs source', 'bad'], ['Contradicted', 'bad'], ['Not checked', 'none']];
 
-interface Props { script: NarrationScript; project: Project; state: ScriptState; canAct: boolean; onRewrite: () => void; }
+interface Props { script: NarrationScript; project: Project; state: ScriptState; canAct: boolean; onRewrite: () => void; focusLine?: string; onFocusHandled?: () => void; }
 
 const languageName = (id: string) => LANGUAGES.find((l) => l.id === id)?.label ?? id;
 
-export const ScriptView: React.FC<Props> = ({ script, project, state, canAct, onRewrite }) => {
+export const ScriptView: React.FC<Props> = ({ script, project, state, canAct, onRewrite, focusLine, onFocusHandled }) => {
   const changed = new Set(script.sources.filter((s) => s.watch?.status === 'changed' || s.watch?.status === 'gone').map((s) => s.id));
   const [line, setLine] = useUrlState('line', '');
   const selected = line || null;
+  useEffect(() => {
+    if (focusLine) { setLine(focusLine); onFocusHandled?.(); }
+  }, [focusLine, setLine, onFocusHandled]);
   const setSelected = (next: string | null | ((from: string | null) => string | null)) =>
     setLine((from) => (typeof next === 'function' ? next(from || null) : next) ?? '');
   const [draft, setDraft] = useState(false); // an open edit: switching lines would discard it

@@ -33,6 +33,7 @@ export const ScriptScreen: React.FC<Props> = (p) => {
   const { project } = p;
   const state = useScript(project.id);
   const [tab, setTab] = useUrlState('part', 'script');
+  const [focusLine, setFocusLine] = useState('');
   const [exporting, setExporting] = useState(false);
   const [handoff, setHandoff] = useState<{ key: string; video: File }>();
   const screenKey = project.id + ':' + (state.script?.id || 'no-script');
@@ -76,7 +77,7 @@ export const ScriptScreen: React.FC<Props> = (p) => {
       {SLOW[state.busy || ''] ? <Working key={state.busy} label={SLOW[state.busy!]} /> : working && <p role="status" className="meta">Working…</p>}
       <Tabs label="Script" tabs={TABS} value={tab} onChange={setTab}>
         <VoiceoverTimeline key={'timeline-' + screenKey} open={tab === 'timeline'} project={project} script={state.script} pkg={state.pkg}
-          onScript={() => setTab('script')} onCutChange={() => setHandoff(undefined)} onPublish={video => { setHandoff({ key: screenKey, video }); setTab('publish'); }} />
+          onScript={shot => { if (shot) setFocusLine((shot.act_index - 1) + '-' + (shot.beat_index - 1)); setTab('script'); }} onCutChange={() => setHandoff(undefined)} onPublish={video => { setHandoff({ key: screenKey, video }); setTab('publish'); }} />
         <PublishPanel key={screenKey} open={tab === 'publish'} imported={handoff?.key === screenKey ? handoff.video : undefined}
           project={project} script={state.script} onExport={() => setExporting(true)} />
         {editingCut ? null : tab === 'plan' ? (
@@ -84,7 +85,7 @@ export const ScriptScreen: React.FC<Props> = (p) => {
         ) : state.loading ? (
           <Skeleton label="Loading script" />
         ) : state.script ? (
-          <ScriptView script={state.script} project={project} state={state} canAct={features.ai && !working} onRewrite={() => rewrite(LANGUAGES.find((l) => l.id === project.language)?.label)} />
+          <ScriptView script={state.script} project={project} state={state} focusLine={focusLine} onFocusHandled={() => setFocusLine('')} canAct={features.ai && !working} onRewrite={() => rewrite(LANGUAGES.find((l) => l.id === project.language)?.label)} />
         ) : !state.error && (
           <div className="space-y-8">
             <Empty title="No script yet">
