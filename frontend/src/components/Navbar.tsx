@@ -1,20 +1,21 @@
 import React from 'react';
-import { Compass, FolderOpen, FileText, FlaskConical, Rss } from 'lucide-react';
+import { Compass, FolderOpen, FileText, FlaskConical, Landmark, Rss } from 'lucide-react';
 import { Project } from '../types';
 import { ProjectPicker } from './ProjectPicker';
 
 // Internal ids are kept stable so existing #/warroom/... links keep working.
-export type ActiveTab = 'radar' | 'projects' | 'warroom' | 'studio' | 'sources';
+export type ActiveTab = 'radar' | 'projects' | 'warroom' | 'studio' | 'sources' | 'investigations';
 
 const TABS = {
-  radar: { label: 'Discover', Icon: Compass },
+  radar: { label: 'News', Icon: Compass },
+  investigations: { label: 'Investigations', Icon: Landmark },
   projects: { label: 'Projects', Icon: FolderOpen },
   sources: { label: 'Feeds', Icon: Rss },
   warroom: { label: 'Research', Icon: FlaskConical },
   studio: { label: 'Script', Icon: FileText },
 };
 export const TAB_NAMES = Object.fromEntries(Object.entries(TABS).map(([id, t]) => [id, t.label])) as Record<ActiveTab, string>;
-const MOBILE: ActiveTab[] = ['radar', 'projects', 'warroom', 'studio', 'sources'];
+const MOBILE: ActiveTab[] = ['radar', 'investigations', 'projects', 'warroom', 'studio', 'sources'];
 
 interface Props {
   activeTab: ActiveTab;
@@ -51,7 +52,7 @@ export const Navbar: React.FC<Props> = ({ activeTab, onTabChange, email, project
       <div className="hidden lg:flex flex-col h-full p-3 overflow-y-auto">
         <p className="px-3 py-3 font-semibold">Global Pulse Studio</p>
         <nav aria-label="Main" className="mt-2 space-y-6">
-          <div className="space-y-1">{item('radar')}{item('projects')}{item('sources')}</div>
+          <div className="space-y-1">{item('radar')}{item('investigations')}{item('projects')}{item('sources')}</div>
           <div className="space-y-1">
             <p className="px-3 pb-1 text-sm text-nav-ink">Current project</p>
             {projects.length > 0 && (
@@ -72,13 +73,13 @@ export const Navbar: React.FC<Props> = ({ activeTab, onTabChange, email, project
           <p className="py-2 font-semibold">Global Pulse Studio</p>
           {email && <SignOut email={email} />}
         </div>
-        <nav aria-label="Main" className="flex justify-between sm:justify-start sm:gap-8">
+        <nav aria-label="Main" className="flex gap-4 overflow-x-auto sm:gap-8">
           {MOBILE.map((tab) => (
             <button
               key={tab}
               onClick={() => onTabChange(tab)}
               aria-current={activeTab === tab ? 'page' : undefined}
-              className={`min-h-[44px] border-b-2 text-sm font-medium ${activeTab === tab ? 'border-surface text-surface' : 'border-transparent text-nav-ink'}`}
+              className={`min-h-[44px] shrink-0 border-b-2 text-sm font-medium ${activeTab === tab ? 'border-surface text-surface' : 'border-transparent text-nav-ink'}`}
             >
               {TABS[tab].label}
             </button>

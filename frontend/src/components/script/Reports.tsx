@@ -71,7 +71,7 @@ export const Reports: React.FC<Props> = ({ projectId, topic, onAdded }) => {
           {busy === 'find' ? 'Searching…' : 'Find reports with AI'}
         </button>
       </form>
-      <IndiaResearch key={projectId} topic={topic} />
+      <IndiaResearch />
       {found && <PrimarySources found={found} attached={articles.map((r) => r.url || '')} busy={busy !== null} onAdd={(link) => add(link)} add={['Add report', 'Added']} />}
     </section>
   );

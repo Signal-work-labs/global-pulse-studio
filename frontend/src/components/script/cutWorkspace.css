@@ -9,7 +9,7 @@
 .cut-bin-row strong, .cut-bin-line { @apply block overflow-hidden text-ellipsis whitespace-nowrap; }
 .cut-bin-line { @apply mt-0.5 text-xs text-muted; }
 .cut-bin-number { @apply min-w-6 pt-0.5 text-xs tabular-nums text-muted; }
-.cut-bin-state { @apply -mt-1 pb-2 pl-11 text-xs text-muted; }
+.cut-bin-state { @apply mt-1 block leading-relaxed text-xs text-muted; }
 .cut-restore, .cut-reset { @apply mx-3; }
 .cut-monitor { @apply flex flex-col gap-2 bg-page p-3; }
 .cut-monitor-heading { @apply flex items-baseline justify-between gap-3; }
@@ -27,6 +27,7 @@
 .cut-inspector-head { @apply flex items-start justify-between gap-2; }
 .cut-narration { @apply max-h-44 overflow-auto whitespace-pre-wrap break-words rounded bg-page p-3 text-base leading-relaxed; }
 .cut-citations { @apply text-sm text-muted; }
+.cut-citations summary { @apply cursor-pointer text-sm font-semibold text-accent; }
 .cut-citations ul { @apply mt-1 list-disc space-y-1 pl-4; }
 .cut-tools, .cut-scene-tools { @apply space-y-2 border-t border-line pt-3; }
 .cut-scene-tools summary { @apply py-1 text-sm font-semibold; }

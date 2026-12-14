@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Navbar, ActiveTab, TAB_NAMES } from './components/Navbar';
 import { NewProjectDialog } from './components/NewProjectDialog';
+import { Investigations } from './components/Investigations';
 import { Discover } from './components/discover/Discover';
 import { Research } from './components/research/Research';
 import { ScriptScreen } from './components/script/ScriptScreen';
@@ -13,7 +14,7 @@ import { StepId } from './steps';
 import { api } from './api/client';
 import { IsAdmin } from './me';
 
-const TABS: ActiveTab[] = ['radar', 'projects', 'warroom', 'studio', 'sources']; // old #/india links fall back to Discover
+const TABS: ActiveTab[] = ['radar', 'projects', 'warroom', 'studio', 'sources', 'investigations']; // old #/india links fall back to Discover
 
 // URL hash mirrors the view (#/warroom/proj_123) so refresh, bookmarks and back/forward work.
 const parseHash = (): { tab: ActiveTab; projectId: string | null } => {
@@ -40,6 +41,10 @@ export const App: React.FC<{ me: { email: string | null; is_admin: boolean } }> 
   const [isSeeding, setIsSeeding] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [investigationTitle, setInvestigationTitle] = useState('');
+  const [seenInvestigations, setSeenInvestigations] = useState(false);
+  useEffect(() => { if (activeTab === 'investigations') setSeenInvestigations(true); }, [activeTab]);
+
   const [projectError, setProjectError] = useState<string | null>(null);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const { ask, dialog: confirmDialog } = useConfirm();
@@ -203,8 +208,12 @@ export const App: React.FC<{ me: { email: string | null; is_admin: boolean } }> 
   };
 
   const handleNewProject = async (title: string, language: string) => {
-    const newProj = await createInitializedProject({ title, target_duration_mins: 18, language });
+    const data = { title, target_duration_mins: 18, language };
+    // Investigations start blank so current reporting is not pulled into a historical project.
+    const newProj = await (investigationTitle ? api.createProject(data) : createInitializedProject(data));
     setNewProjectOpen(false);
+    setInvestigationTitle('');
+
     await fetchProjects(newProj.id);
     setActiveTab('warroom');
     addToast('success', 'Project created', title);
@@ -399,7 +408,7 @@ export const App: React.FC<{ me: { email: string | null; is_admin: boolean } }> 
     onStep: handleStep,
     projects,
     onSelectProject: setActiveProjectId,
-    onNewProject: () => setNewProjectOpen(true),
+    onNewProject: () => { setInvestigationTitle(''); setNewProjectOpen(true); },
     onDeleteProject: handleDeleteProject,
     canDelete: !!activeProject && me.is_admin,
     outletName: (id: string) => sources.find((s) => s.id === id)?.name || id,
@@ -426,6 +435,9 @@ export const App: React.FC<{ me: { email: string | null; is_admin: boolean } }> 
             isScanning={isScanning}
           />
         )}
+        {(activeTab === 'investigations' || seenInvestigations) && <div hidden={activeTab !== 'investigations'}>
+          <Investigations onNewProject={title => { setInvestigationTitle(title); setNewProjectOpen(true); }} />
+        </div>}
         {activeTab === 'projects' && <Projects email={me.email} onNewProject={context.onNewProject} onOpen={(id, step) => { setActiveProjectId(id); handleStep(step); }} />}
         {activeTab === 'sources' && (
           <Feeds
@@ -446,7 +458,7 @@ export const App: React.FC<{ me: { email: string | null; is_admin: boolean } }> 
               <Alert>Could not open the project: {projectError}</Alert>
               <div className="flex flex-wrap gap-3">
                 <button className="btn" onClick={() => window.location.reload()}>Try again</button>
-                <button className="btn" onClick={() => { setActiveProjectId(null); setActiveTab('radar'); }}>Go to Discover</button>
+                <button className="btn" onClick={() => { setActiveProjectId(null); setActiveTab('radar'); }}>Go to News</button>
               </div>
             </div>
           ) : !activeProject ? (
@@ -494,7 +506,7 @@ export const App: React.FC<{ me: { email: string | null; is_admin: boolean } }> 
       </footer>
       </div>
 
-      {newProjectOpen && <NewProjectDialog onCreate={handleNewProject} onClose={() => setNewProjectOpen(false)} />}
+      {newProjectOpen && <NewProjectDialog initialTitle={investigationTitle} onCreate={handleNewProject} onClose={() => { setNewProjectOpen(false); setInvestigationTitle(''); }} />}
       {confirmDialog}
       <Toast toasts={toasts} onDismiss={removeToast} />
     </div>

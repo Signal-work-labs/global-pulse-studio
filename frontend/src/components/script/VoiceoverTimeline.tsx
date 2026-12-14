@@ -3,8 +3,10 @@ import { Copy, FileText, Film, Image, Minus, Plus, SkipBack, SkipForward } from 
 import './cutWorkspace.css';
 import { api } from '../../api/client';
 import { NarrationScript, ProductionShot, Project, ProjectProductionPackage } from '../../types';
-import { CutScene, FPS, frameLabel, kitVideo, layoutVoiceover, narrationSeconds, sceneAtFrame, sceneScript, timelineTicks, MAX_TAKE, MAX_TAKE_SECONDS, moveScene, toVoiceWav, VideoFormat, videoFormats } from '../../voiceover';
+import { CutScene, FPS, frameLabel, kitVideo, layoutVoiceover, narrationSeconds, sceneAtFrame, sceneReadiness, sceneScript, timelineTicks, MAX_TAKE, MAX_TAKE_SECONDS, moveScene, toVoiceWav, VideoFormat, videoFormats } from '../../voiceover';
 import { Alert, saveBlob } from '../ui';
+import { Verdict } from '../Verdict';
+import { CommonsSearch } from './CommonsSearch';
 import { useMicrophone } from './useMicrophone';
 
 interface Take {
@@ -12,12 +14,17 @@ interface Take {
 }
 interface Props {
   open: boolean; project: Project; script: NarrationScript | null; pkg: ProjectProductionPackage | null;
+  sceneBusy: boolean; onStageVisual: (shot: number, title: string) => void;
+  onUploadVisual: (shot: number, file: File) => void;
   onScript: (shot?: ProductionShot) => void; onPublish: (video: File) => void; onCutChange: () => void;
 }
 
 const review = new Set(['contradicted','not_addressed','partly_supported','unverifiable']);
+const findBeat = (shot: ProductionShot, script: NarrationScript | null) =>
+  script?.content.acts[shot.act_index - 1]?.beats[shot.beat_index - 1];
+
 const blockReason = (shot: ProductionShot, script: NarrationScript | null) => {
-  const beat = script?.content.acts[shot.act_index - 1]?.beats[shot.beat_index - 1];
+  const beat = findBeat(shot, script);
   return !shot.included_in_timeline || !shot.narration.trim() ||
     !!beat?.issues?.length ||
     (beat?.support && review.has(beat.support.verdict)) ||
@@ -56,7 +63,7 @@ function audioDuration(file: File) {
   });
 }
 
-export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg, onScript, onPublish, onCutChange }) => {
+export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg, sceneBusy, onStageVisual, onUploadVisual, onScript, onPublish, onCutChange }) => {
   const zoomSteps = [7, 12, 20, 32, 48];
   const [zoom, setZoom] = useState(2);
   const [cursor, setCursor] = useState(0);
@@ -84,7 +91,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
   const audio = useRef<HTMLAudioElement | null>(null);
   const preview = useRef<HTMLVideoElement | null>(null);
   const mic = useMicrophone(open);
-  const busy = !!working || mic.state !== 'idle';
+  const busy = sceneBusy || !!working || mic.state !== 'idle';
   const allShots = pkg?.shots || [];
   const byNumber = new Map(allShots.map(shot => [shot.shot_number, shot]));
   const allOrder = allShots.map(shot => shot.shot_number);
@@ -95,12 +102,15 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
   const current = scenes.find(s => s.shot.shot_number === active) || scenes[0];
   const sceneIndex = current ? scenes.indexOf(current) : -1;
   const shot = current?.shot;
+  const selectedBeat = shot && findBeat(shot, script);
+  const sourcesById = Object.fromEntries((script?.sources || []).map(source => [source.id, source]));
   const number = shot?.shot_number;
   const take = shot && validTake(shot);
   const total = (scenes.length ? scenes[scenes.length - 1].start + scenes[scenes.length - 1].frames : 0) + 5 * FPS;
   const count = selected.filter(s => validTake(s)).length;
   const bytes = selected.reduce((size,s) => size + (validTake(s)?.file.size || 0), 0);
   const blocked = selected.filter(s => blockReason(s, script));
+  const missingVisuals = selected.filter(s => !s.media_asset).length;
   const durationFrames = Math.round(Number(durationText) * FPS);
   const durationOk = Number.isFinite(durationFrames) && durationFrames >= FPS && durationFrames <= maxFrames;
   const cutsChanged = () => {
@@ -260,7 +270,11 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
       <header className="cut-toolbar">
         <div>
           <h2 className="text-lg">Video timeline</h2>
-          <p className="meta">{scenes.length} of {allShots.length} scenes · {frameLabel(total)} with credits · {count}/{scenes.length} takes</p>
+          <p className="meta">{scenes.length} of {allShots.length} scenes · {frameLabel(total)} with credits</p>
+          {scenes.length > 0 && <p className="meta">
+            {blocked.length > 0 && <span className="text-warn">{blocked.length} {blocked.length === 1 ? 'scene needs' : 'scenes need'} source review · </span>}
+            {missingVisuals} without a visual · {scenes.length - count} without a take
+          </p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <label className="text-sm"><span className="sr-only">Video format</span>
@@ -287,7 +301,9 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
               const entry = byNumber.get(n)!;
               const omitted = excluded.includes(n);
               const selectedScene = number === n && !omitted;
-              const have = validTake(entry);
+              const gaps = sceneReadiness(!!entry.media_asset, !!validTake(entry),
+                blockReason(entry, script) ? 'blocked' :
+                  entry.kind === 'fact' && findBeat(entry, script)?.support?.verdict !== 'supported' ? 'unchecked' : 'ok');
               return <li key={n}>
                 <button type="button" disabled={busy || omitted} aria-current={selectedScene ? 'true' : undefined}
                   className="cut-bin-row" onClick={() => select(n)}>
@@ -295,10 +311,12 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
                   <span className="min-w-0">
                     <strong>{entry.act_title || "Scene " + n}</strong>
                     <span className="cut-bin-line">{entry.narration || "No narration"}</span>
+                    {!omitted && <span className="cut-bin-state">{gaps.length ? gaps.map((gap, i) =>
+                      <React.Fragment key={gap.label}>{i > 0 && ' · '}<span className={gap.blocksExport ? 'text-warn' : undefined}>{gap.label}</span></React.Fragment>
+                    ) : 'Ready'}</span>}
                   </span>
                 </button>
                 {omitted && <button className="btn-text cut-restore" disabled={busy} onClick={() => toggleScene(n)}>Restore scene {n}</button>}
-                {!omitted && (blockReason(entry, script) || have) && <p className="cut-bin-state">{blockReason(entry, script) ? "Needs review" : "Take ready"}</p>}
               </li>;
             })}
           </ol>
@@ -335,7 +353,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
           {!resultUrl && <p className="cut-preview-hint">{shot?.broll?.trim() || "Render the cut to preview picture and voice together."}</p>}
           {result && <div className="flex flex-wrap gap-2">
             <button className="btn" onClick={() => saveBlob(result.zip, project.working_slug + '-' + format + '-cut.zip')}>Download video and captions</button>
-            {result.video && <button className="btn" onClick={() => onPublish(result.video!)}>Use in Prepare post</button>}
+            {result.video && <button className="btn" disabled={busy} onClick={() => onPublish(result.video!)}>Use in Prepare post</button>}
           </div>}
         </div>
 
@@ -345,20 +363,40 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
             <p className="meta">{frameLabel(current.start)} → {frameLabel(current.start + current.frames)}{readSeconds > 0 ? " · about " + readSeconds + "s to read" : ""}</p>
           </div><button className="btn-icon" title="Copy narration" aria-label="Copy narration" disabled={!shot.narration?.trim()} onClick={copy}><Copy size={18} aria-hidden /></button></div>
           <p className="cut-narration">{shot.narration.trim() || "No narration written for this scene."}</p>
-          <button className="btn-text" disabled={busy} onClick={() => onScript(shot)}>Open this line in Script</button>
-          {shot.citations.length > 0 && <details className="cut-citations">
-            <summary>{shot.citations.length} source{shot.citations.length === 1 ? "" : "s"}</summary>
-            <ul>{shot.citations.map((citation, i) => <li key={i}>
-              {citation.url && /^https?:\/\//i.test(citation.url) ? <a className="link" href={citation.url} target="_blank" rel="noopener noreferrer">{citation.text || citation.url}</a> : citation.text || "Source " + (i + 1)}
-            </li>)}</ul>
-          </details>}
-          {blockReason(shot, script) && <Alert tone="warn">This scene needs review before export. <button className="btn-text" onClick={() => onScript(shot)}>Review line</button></Alert>}
+          <button className="btn-text" disabled={busy} onClick={() => onScript(shot)}>Edit narration in Script</button>
+          <div className="cut-tools" key={'scene-resources-' + number}>
+            <CommonsSearch projectId={project.id} disabled={busy} replacing={!!shot.media_asset} inline
+              onStage={title => onStageVisual(number, title)} />
+            <label className="btn-text cursor-pointer focus-within:outline focus-within:outline-2 focus-within:outline-accent">
+              {shot.media_asset ? 'Replace with an upload' : 'Upload a visual'}
+              <input type="file" aria-label="Upload scene visual" className="sr-only" disabled={busy}
+                accept="image/png,image/jpeg,image/webp" onChange={e => {
+                  const file = e.currentTarget.files?.[0];
+                  e.currentTarget.value = '';
+                  if (file) onUploadVisual(number, file);
+                }} />
+            </label>
+            {shot.media_asset?.source_credit && <p className="meta break-words">{shot.media_asset.source_credit}</p>}
+            <details className="cut-citations">
+              <summary>Check sources <span className="meta">· {shot.citations.length}</span></summary>
+              <div className="mt-2 space-y-2">
+                {selectedBeat?.support ? <Verdict result={selectedBeat.support} sources={sourcesById} />
+                  : <p className="meta">{shot.kind === 'fact' ? 'No evidence check recorded. Compare the narration with its sources before publishing.' : 'This scene does not require a factual evidence check.'}</p>}
+                {!!shot.citations.length && <ul>{shot.citations.map((citation, i) => <li key={i}>
+                  {citation.url && /^https?:\/\//i.test(citation.url) ? <a className="link break-words" href={citation.url} target="_blank" rel="noopener noreferrer">{citation.text || citation.url}</a> : citation.text || 'Source ' + (i + 1)}
+                  {(!citation.found || citation.status === 'false' || citation.status === 'disputed') && <span className="text-warn"> · Needs review</span>}
+                </li>)}</ul>}
+                {selectedBeat?.issues?.map((issue, i) => <p className="text-warn" key={i}>{issue}</p>)}
+              </div>
+            </details>
+          </div>
+          {blockReason(shot, script) && <Alert tone="warn">Fix this scene’s evidence or narration before export.</Alert>}
           <div className="cut-tools">
             <h3>Voiceover</h3>
             <div className="flex flex-wrap gap-2">
               {mic.state === 'recording' ? <button className="btn btn-primary min-h-[44px]" onClick={mic.stop}>Stop recording</button>
                 : mic.state === 'permission' ? <button className="btn min-h-[44px]" onClick={mic.cancel}>Cancel mic request</button>
-                : <button className="btn btn-primary min-h-[44px]" disabled={busy} onClick={() => record(shot)}>{take ? 'Record again' : 'Record voiceover'}</button>}
+                : <button className="btn btn-primary min-h-[44px]" disabled={busy} onClick={() => record(shot)}>{take ? 'Record again' : 'Record take'}</button>}
               <label className="btn min-h-[44px] focus-within:outline focus-within:outline-2 focus-within:outline-accent">
                 Add audio file
                 <input type="file" aria-label="Add audio file" className="sr-only" disabled={busy} accept=".wav,.mp3,.m4a,audio/wav,audio/mpeg,audio/mp4"
