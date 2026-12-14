@@ -59,6 +59,16 @@ const storyQuery = (params?: StoryQuery) => {
   return query;
 };
 
+export interface CommonsStill {
+  title: string;
+  description: string;
+  page_url: string;
+  preview_url: string | null;
+  license: string;
+  license_url: string;
+  credit: string;
+}
+
 export const api = {
   async me(): Promise<{ email: string | null; is_admin: boolean }> {
     return handleResponse(await fetch(`${API_BASE}/auth/me`));
@@ -491,6 +501,23 @@ export const api = {
       }
     );
     return handleResponse<MediaVerificationResult>(res);
+  },
+
+  async searchCommons(projectId: string, query: string, signal: AbortSignal): Promise<CommonsStill[]> {
+    const res = await fetch(
+      API_BASE + '/projects/' + encodeURIComponent(projectId) + '/assets/commons?' + new URLSearchParams({ q: query }),
+      { signal },
+    );
+    return handleResponse<CommonsStill[]>(res);
+  },
+
+  async stageCommons(projectId: string, shotNumber: number, title: string): Promise<MediaAsset> {
+    const res = await fetch(API_BASE + '/projects/' + encodeURIComponent(projectId) + '/assets/commons', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shot_number: shotNumber, title }),
+    });
+    return handleResponse<MediaAsset>(res);
   },
 
   async getProjectAssets(projectId: string): Promise<MediaAsset[]> {

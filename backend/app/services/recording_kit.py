@@ -176,6 +176,9 @@ def _documents(plan, missing):
                 srt.append(f"{caption_index}\n{render._clock(_seconds(start) + a)} --> {render._clock(_seconds(start) + b)}\n{chunk}\n")
         if shot.get("media_asset") and shot["shot_number"] not in missing:
             credit = _text(shot["media_asset"].get("source_credit"))
+            if "https://commons.wikimedia.org/?curid=" in credit:
+                title = _text(shot["media_asset"].get("caption"))
+                credit = f"{title} · {credit}" if title else credit
             desc.append(f"Shot {shot['shot_number']}: {credit or 'Add credit and verify permission before publishing.'}")
     read.append(f"{_cue(plan['credits_start'])}–{_cue(plan['total'])} · Credits only.")
     desc.extend(["", "Confirm you can publish each visual; add any missing license links or attributions."])
@@ -216,6 +219,8 @@ def _scene_frame(title, scene, wide, language):
         draw.text((x + 48, label_y), render._fit(heading, render._font(30, True), right - x - 48),
                   font=render._font(30, True), fill=render.INK, anchor="lt")
         credit = _text((scene["shot"].get("media_asset") or {}).get("source_credit"))
+        if "https://commons.wikimedia.org/?curid=" in credit:
+            credit = credit.split(" · https://commons.wikimedia.org/?curid=", 1)[0] + " · Wikimedia Commons"
         if credit:
             lines = render._limited_lines(credit, 25 if wide else 26, right - x, 2)
             render._lines(draw, lines, x, min(y + visual.height + 20, bottom + 20), 25 if wide else 26,

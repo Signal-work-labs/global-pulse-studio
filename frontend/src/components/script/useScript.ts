@@ -100,6 +100,7 @@ export const useScript = (projectId: string) => {
         : 'Nothing to add: every checkable fact is already in your list.');
     }),
     uploadVisual: (shot: number, file: File) => run(`shot-${shot}`, async () => { await api.uploadAsset(projectId, shot, file); await refreshPkg(); }),
+    stageCommons: (shot: number, title: string) => run('shot-' + shot, async () => { await api.stageCommons(projectId, shot, title); await refreshPkg(); }),
     makeMap: (shot: number) => run(`shot-${shot}`, async () => { await api.generateMap(projectId, shot); await refreshPkg(); }),
     makeImage: (shot: number) => run(`shot-${shot}`, async () => { await api.generateSceneImage(projectId, shot); await refreshPkg(); }),
     removeVisual: (shot: number, assetId: string) => run(`shot-${shot}`, async () => { await api.deleteAsset(projectId, assetId); await refreshPkg(); }),
