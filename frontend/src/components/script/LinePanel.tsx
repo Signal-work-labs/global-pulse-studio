@@ -9,6 +9,7 @@ import { lineTrust, VERDICTS } from '../../trust';
 import { Alert, day, Ext, Status, useConfirm } from '../ui';
 import { Verdict } from '../Verdict';
 import { DetailChecks } from '../DetailChecks';
+import { CommonsSearch } from './CommonsSearch';
 import { LineEditor } from './LineEditor';
 import { ScriptState } from './useScript';
 
@@ -146,6 +147,8 @@ export const LinePanel: React.FC<Props> = ({ act, line, beat, sources, shot, sta
               <figcaption className="meta break-words">{shot.media_asset.filename}{shot.media_asset.source_credit && `. ${shot.media_asset.source_credit}`}</figcaption>
             </figure>
           )}
+          {shot && <CommonsSearch projectId={state.projectId} disabled={state.busy !== null}
+            replacing={!!shot.media_asset} onStage={(title) => state.stageCommons(shot.shot_number, title)} />}
           {shot && (
             <div className="flex flex-wrap gap-3">
               <label className={`btn focus-within:outline focus-within:outline-2 focus-within:outline-accent ${state.busy ? 'opacity-50' : ''}`}>
@@ -156,7 +159,7 @@ export const LinePanel: React.FC<Props> = ({ act, line, beat, sources, shot, sta
                 />
               </label>
               <button className="btn" disabled={state.busy !== null} onClick={() => state.makeMap(shot.shot_number)}>Make map</button>
-              <button className="btn" disabled={state.busy !== null} title="Draws an AI illustration of the suggested visual. It is credited as AI, not real footage." onClick={() => state.makeImage(shot.shot_number)}>Generate image</button>
+              {beat.kind !== 'fact' && features.ai && <button className="btn" disabled={state.busy !== null} title="Draws a labeled illustration, not real footage." onClick={() => state.makeImage(shot.shot_number)}>Generate illustration</button>}
               {shot.media_asset && isAdmin && (
                 <button className="btn" disabled={state.busy !== null} onClick={() => ask({
                   title: 'Remove this visual?', body: 'The image is deleted for everyone on the team.', action: 'Remove visual',

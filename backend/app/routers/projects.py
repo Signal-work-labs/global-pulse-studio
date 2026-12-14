@@ -57,7 +57,7 @@ from app.schemas.project import (
     MediaVerificationRequest,
     MediaVerificationResponse,
 )
-from app.services import details, watch, gemini, scriptwriter, sourcefinder, verifier, multimedia, pdf_generator, production, render, nle_export, geomap, recording_kit
+from app.services import details, watch, gemini, scriptwriter, sourcefinder, verifier, multimedia, pdf_generator, production, render, nle_export, geomap, recording_kit, commons_images
 from app.services.clusterer import tokenize_title
 from app.services.fulltext import ensure_full_text, fetch_page_text, web_client
 from app.schemas.event import FactCheckResponse
@@ -2173,6 +2173,41 @@ async def _stage_asset(
     await db.commit()
     await db.refresh(asset)
     return _to_asset_response(asset)
+
+
+@router.get("/{project_id}/assets/commons")
+async def search_commons_stills(
+    project_id: str,
+    q: str = Query(..., min_length=2, max_length=100),
+    db: AsyncSession = Depends(get_db),
+):
+    """Send only the editor's explicit search terms to Wikimedia Commons."""
+    await _get_project_or_404(db, project_id)
+    try:
+        return await asyncio.wait_for(commons_images.search(q), timeout=12)
+    except (httpx.HTTPError, ValueError, TimeoutError):
+        raise HTTPException(status_code=502, detail="Wikimedia Commons is unavailable. Try again or upload an image you can use.")
+
+
+@router.post("/{project_id}/assets/commons", response_model=MediaAssetResponse)
+async def stage_commons_still(
+    project_id: str,
+    title: str = Body(..., pattern=r"^File:[^|]+$", max_length=256),
+    shot_number: int = Body(..., ge=1),
+    db: AsyncSession = Depends(get_db),
+):
+    project = await _get_scripted_project_or_404(db, project_id)
+    if not any(s["shot_number"] == shot_number for s in production.build_production_package(project.script)["shots"]):
+        raise HTTPException(status_code=404, detail="This scene no longer exists.")
+    try:
+        row, body, suffix = await asyncio.wait_for(commons_images.fetch_still(title), timeout=20)
+    except commons_images.CandidateError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (httpx.HTTPError, ValueError, TimeoutError):
+        raise HTTPException(status_code=502, detail="Wikimedia Commons could not supply this image.")
+    return await _stage_asset(db, project_id, shot_number, body,
+                              f"commons-{shot_number}.{suffix}", row["mime"],
+                              row["title"][5:], row["credit"])
 
 
 @router.post("/{project_id}/maps", response_model=MediaAssetResponse)
