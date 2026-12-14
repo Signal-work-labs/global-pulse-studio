@@ -35,6 +35,8 @@ def test_build_prompt_includes_sources_structure_and_budget():
     prompt = scriptwriter.build_prompt("Hormuz", "Deterrence", 10, sources, [{"title": "Act I", "timecode": "00:00", "narrative_focus": "hook"}])
     assert "about 1500 words" in prompt
     assert "- Act I (00:00): hook" in prompt
+    assert "distinct, source-grounded chapter title" in prompt
+    assert "specific, cited observation or a question the evidence can answer" in prompt
     assert "[S1] Wire, 2026-10-20: Iran seizes tanker" in prompt
     assert "[C1] CLAIM, status=false: Rumour" in prompt
 

@@ -108,7 +108,7 @@ In **Timeline**, select a scene to find or upload a visual, check its source lin
 
 Record into your mic or add a WAV, MP3, or M4A take for any scene. Longer takes extend that scene instead of being cut or sped up. **Render cut** works with or without voiceover and uses the same evidence checks as the recording kit. Once rendered, selecting a scene seeks to it in the preview. Download the MP4, draft captions and source credits together, or move the MP4 to **Prepare post**. Cut edits and takes are temporary browser state. Recording needs microphone permission on HTTPS or localhost.
 
-The timeline export puts staged pictures first and fits the whole visual without cropping it. Missing artwork is labeled **Visual needed**. Voiceover levels are balanced between scenes without changing timing. The MP4 includes a selectable draft caption track, and the package still includes a separate SRT for editing or uploading. Review captions against the recording before publishing.
+The timeline export puts staged pictures first and fits the whole visual without cropping it. Missing artwork is labeled **Visual needed**. Voiceover levels are balanced between scenes without changing timing. The MP4 includes a selectable draft caption track, and the package still includes a separate SRT for editing or uploading. Review captions against the recording before publishing. Timeline exports display each script act’s title at its chapter change. For an opening scene with a credited still and enough time, the picture cuts briefly to the story title and then the chapter, without adding runtime or shifting voice and captions.
 
 ### Prepare a YouTube video or Instagram Reel
 

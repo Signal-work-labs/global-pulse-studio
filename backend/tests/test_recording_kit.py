@@ -328,3 +328,60 @@ async def test_edited_video_renders_in_new_order_and_uses_only_the_uploaded_take
     assert peak(0.1, 2.9) < 5
     assert peak(3.1, 4.9) > 1000
     assert peak(5.4, 10.2) < 5
+
+
+@pytest.mark.parametrize("frames", [30, 65, 71, 72, 94, 120, 27000])
+def test_picture_beats_never_shift_a_scene(frames):
+    opening = recording_kit._picture_beats(frames, opening=True, chapter=True, visual=True)
+    assert sum(n for _, n in opening) == frames
+    assert ("hook" in [kind for kind, _ in opening]) is (frames >= 72)
+    no_asset = recording_kit._picture_beats(frames, opening=True, chapter=True, visual=False)
+    assert sum(n for _, n in no_asset) == frames
+    assert "hook" not in [kind for kind, _ in no_asset]
+    assert recording_kit._picture_beats(frames, opening=False, chapter=False, visual=True) == [("picture", frames)]
+
+
+@pytest.mark.parametrize("format,size", [("short", (1080, 1920)), ("long", (1920, 1080))])
+def test_rendered_cold_open_and_act_titles_keep_voice_and_caption_cues(tmp_path, format, size):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg and ffprobe required")
+    media = tmp_path / "image.png"
+    Image.new("RGB", (1200, 800), "#7799aa").save(media)
+    package, content = _package()
+    package["title"] = "A fictional archive story"
+    package["shots"][0].update(act_index=1, act_title="Act I: The photograph",
+                                media_asset={"file_path": str(media), "source_credit": "Fictional archive"})
+    package["shots"][1].update(act_index=2, act_title="The record behind it")
+    plan = recording_kit.make_plan(package, content, 1, None, format, cut="[[1,120],[2,90]]")
+    zip_data = recording_kit.render_zip(plan, "en", {1: _wav(2.5), 2: _wav(1.5)})
+    with zipfile.ZipFile(io.BytesIO(zip_data)) as archive:
+        script = archive.read("recording-script.txt").decode()
+        assert "00:00:00.000 · The photograph" in script
+        assert "00:00:04.000 · The record behind it" in script
+        assert "00:00:04,000 --> 00:00:05,500" in archive.read("caption-guide.srt").decode()
+        video = tmp_path / "clip.mp4"
+        video.write_bytes(archive.read(f"narrated-{format}.mp4"))
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(video)],
+                           capture_output=True, text=True, check=True)
+    v, audio, subs = json.loads(probe.stdout)["streams"]
+    assert (v["width"], v["height"]) == size
+    assert int(v["nb_frames"]) == plan["total"]
+    assert audio["codec_name"] == "aac"
+    assert subs["codec_name"] == "mov_text"
+
+    def frame(second):
+        decoded = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(second), "-i", str(video), "-frames:v", "1",
+                                  "-f", "image2pipe", "-c:v", "png", "pipe:1"], capture_output=True, check=True).stdout
+        return Image.open(io.BytesIO(decoded)).convert("RGB")
+
+    # Check actual encoded frames, not only the planned cues: photo, title flash, first chapter, then scene two.
+    x = 142 if format == "long" else 118
+    hook_y = 369 if format == "long" else 585
+    chapter_y = 602 if format == "long" else 992
+    def is_accent(pixel):
+        r, g, b = pixel
+        return r > 190 and g < 175 and b < 140
+    assert not is_accent(frame(.1).getpixel((x, hook_y)))
+    assert is_accent(frame(.65).getpixel((x, hook_y)))
+    assert is_accent(frame(1.5).getpixel((x, chapter_y)))
+    assert is_accent(frame(4.2).getpixel((x, chapter_y)))

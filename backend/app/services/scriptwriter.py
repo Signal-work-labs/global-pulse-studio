@@ -138,10 +138,14 @@ def build_prompt(
     # One total is not enough: the model stops well short of it, so each act gets its own share.
     per_act = target_words // (len(outline_acts) or 5)
     if outline_acts:
-        lines.append(f"ACT STRUCTURE (keep these titles and timecodes; about {per_act} words of narration per act):")
+        lines.append(f"ACT STRUCTURE (keep this order and these timecodes; titles below describe the role; about {per_act} words of narration per act):")
         lines += [f"- {a.get('title')} ({a.get('timecode')}): {a.get('narrative_focus', '')}" for a in outline_acts]
     else:
         lines.append(f"ACT STRUCTURE: five acts (hook, context, escalation, stakes, open ending) with timecodes, about {per_act} words of narration each.")
+    lines.append("Give each output act a distinct, source-grounded chapter title in 3–7 words. "
+                 "Name its concrete subject or question, not its role: avoid Act I, Context, and What Happened.")
+    lines.append("Open on a specific, cited observation or a question the evidence can answer. "
+                 "Skip greetings and setup; no invented suspense, predictions, or unsupported claims.")
     lines.append("Use the whole length: go through every source and cover each relevant detail before writing analysis.")
     lines += ["", "SOURCES:"]
     for s in sources:

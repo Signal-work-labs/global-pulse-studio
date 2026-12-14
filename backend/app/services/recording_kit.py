@@ -5,6 +5,7 @@ import io
 from array import array
 import json
 import math
+import re
 import subprocess
 import sys
 import tempfile
@@ -143,7 +144,7 @@ def _source_label(source):
     return label
 
 
-def _documents(plan, missing):
+def _documents(plan, missing, language='en'):
     read = [_text(plan["title"]), "", "Record each block separately and align its first word to the start cue.",
             "The MP4 is silent. Do not read the timestamps. The optional captions are a timing guide;",
             "adjust them after recording. The last five seconds are for credits.", ""]
@@ -165,8 +166,12 @@ def _documents(plan, missing):
         desc.append("No sources attached to the selected shots.")
     desc.extend(["", "Visual credits:"])
     srt, caption_index = [], 0
+    last_act = None
     for scene in plan["scenes"]:
         shot, start, frames = scene["shot"], scene["start"], scene["frames"]
+        if plan["edited"] and _act_number(scene) != last_act:
+            read.extend([f"{_cue(start)} · {_chapter_title(scene, language)}", ""])
+            last_act = _act_number(scene)
         read.extend([f"{_cue(start)}–{_cue(start + frames)} · Shot {shot['shot_number']}", scene["narration"], ""])
         caption_seconds = scene.get("audio_seconds", _seconds(frames))
         chunks = render.caption_chunks(scene["narration"])
@@ -237,6 +242,46 @@ def _scene_frame(title, scene, wide, language):
             lines = render._limited_lines(cue, 38, right - x, 3)
             render._lines(draw, lines, x, cursor + 42, 38, render.MUTED, step=54)
     return image, visual is not None
+
+
+def _act_number(scene):
+    return scene["shot"].get("act_index") or 1
+
+
+def _chapter_title(scene, language):
+    name = _text(scene["shot"].get("act_title"))
+    return re.sub(r"^(?:act|chapter|अंक)\s+(?:\d+|[ivxlcdm]+)\b\s*(?:[:.·–—-]\s*)?", "", name, flags=re.I).strip() or (
+        f"अध्याय {_act_number(scene)}" if language == "hi" else f"Chapter {_act_number(scene)}"
+    )
+
+
+def _editorial_title(frame, label, title, wide, *, opener=False):
+    """Typeset over the existing shot, inside vertical playback safe areas."""
+    from PIL import ImageDraw
+
+    image = frame.copy()
+    draw = ImageDraw.Draw(image)
+    x, right = (96, 1824) if wide else (72, 936)
+    top = (332 if opener else 565) if wide else (548 if opener else 955)
+    size = (87 if opener else 66) if wide else (71 if opener else 59)
+    step = round(size * 1.23)
+    lines = render._limited_lines(title, size, right - x - 88, 3, bold=True)
+    draw.rectangle((x, top, right, top + 109 + step * len(lines)), fill=render.BLACK)
+    draw.rectangle((x + 35, top + 36, x + 62, top + 40), fill=render.ACCENT)
+    draw.text((x + 78, top + 25), label, font=render._font(27, True), fill=render.ACCENT, anchor="lt")
+    render._lines(draw, lines, x + 35, top + 80, size, render.INK, bold=True, step=step)
+    return image
+
+
+def _picture_beats(frames, *, opening, chapter, visual):
+    """Split picture only: do not add or move a frame of narration or captions."""
+    if opening and visual and frames >= 72:
+        return [("picture", 15), ("hook", 24), ("chapter", min(frames - 39, 55)),
+                ("picture", max(0, frames - 94))]
+    if chapter:
+        hold = min(frames, 65)
+        return [("chapter", hold), ("picture", frames - hold)]
+    return [("picture", frames)]
 
 
 def _portrait_credits(sources, language):
@@ -363,26 +408,44 @@ def render_zip(plan, language: str, takes: dict[int, bytes] | None = None) -> by
         if takes is not None:
             plan = _assemble_voiceover(ffmpeg, plan, takes, root / "voiceover.pcm")
         entries = [(s, s["frames"]) for s in plan["scenes"]] + [(None, CREDIT_FRAMES)]
+        part_count = 0
+        last_act = None
         for i, (scene, frames) in enumerate(entries):
+            beats = [("picture", frames)]
             if wide and scene is None:
                 image = render._end_card([s["shot"] for s in plan["scenes"]],
                                          render.LABELS.get(language, render.LABELS["en"]))
-                has_visual = True
             elif scene is None:
-                image, has_visual = _portrait_credits(plan["sources"], language), True
+                image = _portrait_credits(plan["sources"], language)
             else:
                 image, has_visual = _scene_frame(plan["title"], scene, wide, language)
-            if scene is not None and not has_visual:
-                missing.append(scene["shot"]["shot_number"])
-            frame = root / f"frame-{i}.png"
-            image.save(frame)
-            render._run([ffmpeg, "-nostdin", "-y", "-loglevel", "error", "-loop", "1", "-framerate", str(render.FPS),
-                         "-i", str(frame), "-frames:v", str(frames), "-an", "-c:v", "libx264", "-preset",
-                         "veryfast", "-tune", "stillimage", "-crf", "20", "-maxrate", "4500k", "-bufsize", "9000k",
-                         "-pix_fmt", "yuv420p",
-                         str(root / f"part-{i}.mp4")])
+                if not has_visual:
+                    missing.append(scene["shot"]["shot_number"])
+                act = _act_number(scene)
+                credit = _text((scene["shot"].get("media_asset") or {}).get("source_credit"))
+                eligible = has_visual and bool(credit) and "ai-generated" not in credit.lower()
+                if plan["edited"]:
+                    beats = _picture_beats(frames, opening=i == 0, chapter=act != last_act, visual=eligible)
+                last_act = act
+            for kind, length in beats:
+                if not length:
+                    continue
+                picture = image
+                if kind == "hook":
+                    picture = _editorial_title(image, "Global Pulse Studio", plan["title"], wide, opener=True)
+                elif kind == "chapter":
+                    number = _act_number(scene)
+                    label = f"अध्याय {number:02d}" if language == "hi" else f"CHAPTER {number:02d}"
+                    picture = _editorial_title(image, label, _chapter_title(scene, language), wide)
+                frame = root / f"frame-{part_count}.png"
+                picture.save(frame)
+                render._run([ffmpeg, "-nostdin", "-y", "-loglevel", "error", "-loop", "1", "-framerate", str(render.FPS),
+                             "-i", str(frame), "-frames:v", str(length), "-an", "-c:v", "libx264", "-preset",
+                             "veryfast", "-tune", "stillimage", "-crf", "20", "-maxrate", "4500k", "-bufsize", "9000k",
+                             "-pix_fmt", "yuv420p", str(root / f"part-{part_count}.mp4")])
+                part_count += 1
         concat = root / "segments.txt"
-        concat.write_text("".join(f"file 'part-{i}.mp4'\n" for i in range(len(entries))), encoding="utf-8")
+        concat.write_text("".join(f"file 'part-{i}.mp4'\n" for i in range(part_count)), encoding="utf-8")
         video = root / f"silent-{suffix}.mp4"
         render._run([ffmpeg, "-nostdin", "-y", "-loglevel", "error", "-f", "concat", "-safe", "1", "-i", str(concat),
                      "-c", "copy", "-movflags", "+faststart", str(video)])
@@ -393,7 +456,7 @@ def render_zip(plan, language: str, takes: dict[int, bytes] | None = None) -> by
                          "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
                          "-movflags", "+faststart", str(narrated)])
             video = narrated
-        read, srt, desc = _documents(plan, missing)
+        read, srt, desc = _documents(plan, missing, language)
         if plan["edited"] and srt.strip():
             captions = root / "captions.srt"
             captions.write_text(srt, encoding="utf-8")
