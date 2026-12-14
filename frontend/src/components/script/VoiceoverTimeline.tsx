@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Copy, FileText, Film, Image, Minus, Plus, SkipBack, SkipForward } from 'lucide-react';
+import './cutWorkspace.css';
 import { api } from '../../api/client';
 import { NarrationScript, ProductionShot, Project, ProjectProductionPackage } from '../../types';
-import { CutScene, FPS, frameLabel, kitVideo, layoutVoiceover, MAX_TAKE, MAX_TAKE_SECONDS, moveScene, toVoiceWav, VideoFormat, videoFormats } from '../../voiceover';
+import { CutScene, FPS, frameLabel, kitVideo, layoutVoiceover, narrationSeconds, sceneAtFrame, sceneScript, timelineTicks, MAX_TAKE, MAX_TAKE_SECONDS, moveScene, toVoiceWav, VideoFormat, videoFormats } from '../../voiceover';
 import { Alert, saveBlob } from '../ui';
 import { useMicrophone } from './useMicrophone';
 
@@ -10,7 +12,7 @@ interface Take {
 }
 interface Props {
   open: boolean; project: Project; script: NarrationScript | null; pkg: ProjectProductionPackage | null;
-  onScript: () => void; onPublish: (video: File) => void; onCutChange: () => void;
+  onScript: (shot?: ProductionShot) => void; onPublish: (video: File) => void; onCutChange: () => void;
 }
 
 const review = new Set(['contradicted','not_addressed','partly_supported','unverifiable']);
@@ -55,6 +57,9 @@ function audioDuration(file: File) {
 }
 
 export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg, onScript, onPublish, onCutChange }) => {
+  const zoomSteps = [7, 12, 20, 32, 48];
+  const [zoom, setZoom] = useState(2);
+  const [cursor, setCursor] = useState(0);
   const [format, setFormat] = useState<VideoFormat>('short');
   const profile = videoFormats[format];
   const maxFrames = profile.minutes * 60 * FPS;
@@ -107,6 +112,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
   const select = (n: number) => {
     setActive(n); setError('');
     const cue = scenes.find(s => s.shot.shot_number === n);
+    if (cue) setCursor(cue.start);
     if (cue && preview.current && preview.current.readyState >= 1) {
       preview.current.currentTime = cue.start / FPS;
     }
@@ -134,7 +140,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
     if (!pkg?.shots.length) return;
     const fingerprint = JSON.stringify(pkg.shots.map(s => [s.shot_number, s.kind, s.narration]));
     if (cutIdentity.current && cutIdentity.current !== fingerprint) {
-      setOrder(undefined); setExcluded([]); setHolds({}); setTakes({}); setActive(0);
+      setOrder(undefined); setExcluded([]); setHolds({}); setTakes({}); setActive(0); setCursor(0);
       setCutNotice('The script scenes changed. The cut has returned to script order; add fresh takes.');
     }
     cutIdentity.current = fingerprint;
@@ -151,6 +157,8 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
 
   useEffect(() => {
     setStartTrim('0'); setEndTrim('0');
+  }, [number]);
+  useEffect(() => {
     const target = selectedButton.current;
     const viewport = rail.current;
     if (open && target && viewport) {
@@ -158,7 +166,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
       if (button.left < lane.left) viewport.scrollLeft -= lane.left - button.left + 8;
       else if (button.right > lane.right) viewport.scrollLeft += button.right - lane.right + 8;
     }
-  }, [number, sceneIndex, open]);
+  }, [number, sceneIndex, open, zoom]);
   const loadTake = async (file: File, scene: ProductionShot) => {
     setError('');
     if (!/\.(wav|mp3|m4a)$/i.test(file.name) || !file.size || file.size > MAX_TAKE) {
@@ -217,121 +225,136 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
   if (!allShots.length) return <section className="space-y-3">
     <h2>Video timeline</h2>
     <p className="meta">{script ? 'The shot list isn’t ready yet.' : 'Write a script to create the scenes here.'}</p>
-    <button className="btn" onClick={onScript}>Open script</button>
+    <button className="btn" onClick={() => onScript()}>Open script</button>
   </section>;
 
+  const wordsPerMinute = pkg?.narration?.words_per_minute;
+  const readSeconds = shot ? narrationSeconds(shot.narration, wordsPerMinute) : 0;
+  const endOfScenes = Math.max(0, total - 5 * FPS);
+  const pixelsPerSecond = zoomSteps[zoom];
+  const laneWidth = Math.max(1, total / FPS * pixelsPerSecond);
+  const px = (frames: number) => frames / FPS * pixelsPerSecond;
+  const ticks = timelineTicks(total, pixelsPerSecond);
+  const frame = Math.max(0, Math.min(cursor, total));
+  const renderDisabled = busy || !scenes.length || !!blocked.length || scenes.length > profile.scenes ||
+    total > maxFrames || bytes > maxBytes || unavailable;
+  const seek = (next: number) => {
+    const at = Math.max(0, Math.min(next, total));
+    setCursor(at);
+    const scene = sceneAtFrame(scenes, at);
+    if (scene) setActive(scene.shot.shot_number);
+    if (preview.current && preview.current.readyState >= 1) preview.current.currentTime = at / FPS;
+  };
+  const copy = async () => {
+    if (!shot) return;
+    try {
+      await navigator.clipboard.writeText(shot.narration);
+      setCutNotice("Scene " + number + " narration copied.");
+    } catch {
+      setCutNotice("Clipboard unavailable. Select the script text to copy, or download the scene scripts.");
+    }
+  };
+
   return (
-    <section className="min-w-0 max-w-5xl mx-auto space-y-5" aria-label="Video timeline">
-      <header className="space-y-1">
-        <h2>Video timeline</h2>
-        <p className="meta">Arrange the whole cut, then record or add voiceover scene by scene. The script and source links stay unchanged.</p>
-      </header>
-      <fieldset className="flex flex-wrap gap-2" disabled={busy}>
-        <legend className="label mb-2">Video format</legend>
-        {(Object.keys(videoFormats) as VideoFormat[]).map(id => {
-          const option = videoFormats[id];
-          return <label key={id} className={`inline-flex min-h-[44px] items-center gap-2 rounded border px-3 text-sm ${id === format ? 'border-accent' : 'border-line'}`}>
-            <input type="radio" name="timeline-format" checked={id === format}
-              onChange={() => { setFormat(id); cutsChanged(); }} />
-            <span><strong>{option.label}</strong> · {option.aspect}</span>
-          </label>;
-        })}
-      </fieldset>
-      <p className="meta">Up to {profile.minutes} minutes with credits. Switching formats keeps your takes.</p>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <p className="text-sm font-semibold">{scenes.length} of {allShots.length} scenes · {frameLabel(total)} with credits</p>
-        <p className="meta">{count}/{scenes.length} takes</p>
-      </div>
-      <details>
-        <summary className="min-h-[44px] cursor-pointer text-sm font-semibold">Manage included scenes{excluded.length ? ` (${excluded.length} left out)` : ''}</summary>
-        <fieldset disabled={busy} className="max-h-52 overflow-y-auto divide-y divide-line border-y border-line">
-          <legend className="sr-only">Scenes included in this cut</legend>
-          {sequence.map(n => {
-            const entry = byNumber.get(n)!;
-            return <label key={n} className="flex min-h-[44px] items-center gap-2 text-sm">
-              <input type="checkbox" checked={!excluded.includes(n)} aria-label={`Include scene ${n}`}
-                onChange={() => toggleScene(n)} />
-              <span className="min-w-0 truncate"><strong>Scene {n}</strong> · {entry.narration}</span>
-              {blockReason(entry, script) && <span className="shrink-0 text-warn text-xs">Needs review</span>}
-            </label>;
-          })}
-        </fieldset>
-        {(order || excluded.length > 0) && <button type="button" className="btn-text min-h-[44px]" disabled={busy}
-          onClick={() => { setOrder(undefined); setExcluded([]); setCutNotice('All scenes restored to script order.'); cutsChanged(); }}>
-          Restore script order and include all
-        </button>}
-      </details>
-      <p role="status" className="meta">{cutNotice}</p>
-      {!scenes.length && <Alert tone="warn">Include at least one scene to make a cut.</Alert>}
-      {scenes.length > profile.scenes && <Alert tone="warn">This format supports up to {profile.scenes} scenes. Leave some out or choose Long-form.</Alert>}
-      {!!scenes.length && <div className="flex min-w-0 rounded border border-line overflow-hidden">
-        <div aria-hidden="true" className="shrink-0 text-xs text-muted bg-page border-r border-line px-2 sm:px-3">
-          <div className="h-7 flex items-center">Time</div>
-          <div className="h-12 flex items-center">Picture</div>
-          <div className="h-10 flex items-center">Voice</div>
+    <section className="cut-workspace" aria-label="Video timeline">
+      <header className="cut-toolbar">
+        <div>
+          <h2 className="text-lg">Video timeline</h2>
+          <p className="meta">{scenes.length} of {allShots.length} scenes · {frameLabel(total)} with credits · {count}/{scenes.length} takes</p>
         </div>
-        <div ref={rail} className="min-w-0 flex-1 overflow-x-auto p-1" aria-label="Scene tracks">
-          <div className="flex gap-1 w-max">
-            {scenes.map(s => {
-              const n = s.shot.shot_number, selectedScene = n === number, have = validTake(s.shot);
-              const width = Math.max(85, Math.min(300, s.frames / FPS * 20));
-              return (
-                <button type="button" key={n} ref={selectedScene ? selectedButton : undefined} style={{ width }}
-                  disabled={busy} aria-pressed={selectedScene}
-                  aria-label={`Scene ${n}, ${frameLabel(s.start)}, ${have ? 'take added' : 'no take'}`}
-                  onClick={() => select(n)}
-                  className={`shrink-0 group rounded text-left ${selectedScene ? 'ring-2 ring-inset ring-accent' : 'hover:bg-page'}`}>
-                  <span className="block h-6 px-2 text-xs tabular-nums text-muted leading-6">{frameLabel(s.start)}</span>
-                  <span className={`flex overflow-hidden h-12 items-center px-2 gap-2 border-y border-line text-sm ${selectedScene ? 'font-semibold text-accent' : ''}`}>
-                    {s.shot.media_asset?.url && <img className="hidden sm:block w-7 h-7 object-cover rounded" src={s.shot.media_asset.url} alt="" />}
-                    <span className="truncate">Scene {n}</span>
-                  </span>
-                  <span className="relative flex h-9 items-center px-2 text-xs overflow-hidden">
-                    {have && <span aria-hidden className="absolute inset-y-1 left-1 bg-page rounded border-l-2 border-accent"
-                      style={{ width: `calc(${Math.min(100, s.take / s.frames * 100)}% - 5px)` }} />}
-                    <span className="relative truncate">{have ? `${have.seconds.toFixed(1)} s take` : blockReason(s.shot, script) ? 'Needs review' : 'No take'}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="text-sm"><span className="sr-only">Video format</span>
+            <select className="field" value={format} onChange={e => { setFormat(e.target.value as VideoFormat); cutsChanged(); }} disabled={busy}>
+              {(Object.keys(videoFormats) as VideoFormat[]).map(id => <option key={id} value={id}>{videoFormats[id].label} ({videoFormats[id].aspect})</option>)}
+            </select>
+          </label>
+          <button className="btn" disabled={!scenes.length} onClick={() => saveBlob(
+            new Blob([sceneScript(pkg?.title || project.title, scenes)], { type: 'text/plain;charset=utf-8' }),
+            project.working_slug + '-scene-scripts.txt',
+          )}><FileText size={16} aria-hidden /> Scene scripts</button>
+          <button className="btn btn-primary" disabled={renderDisabled} onClick={make}><Film size={16} aria-hidden /> Render cut</button>
+        </div>
+      </header>
+      {error && <Alert>{error}</Alert>}
+      {working && <p role="status" className="meta">{working}</p>}
+      {!scenes.length && <Alert tone="warn">Include at least one scene to make a cut.</Alert>}
+
+      <div className="cut-main">
+        <aside className="cut-bin" aria-label="Scene bin">
+          <div className="cut-bin-heading"><h3>Scenes</h3><span className="meta">{sequence.length}</span></div>
+          <ol className="cut-bin-list">
+            {sequence.map(n => {
+              const entry = byNumber.get(n)!;
+              const omitted = excluded.includes(n);
+              const selectedScene = number === n && !omitted;
+              const have = validTake(entry);
+              return <li key={n}>
+                <button type="button" disabled={busy || omitted} aria-current={selectedScene ? 'true' : undefined}
+                  className="cut-bin-row" onClick={() => select(n)}>
+                  <span className="cut-bin-number">{String(n).padStart(2, "0")}</span>
+                  <span className="min-w-0">
+                    <strong>{entry.act_title || "Scene " + n}</strong>
+                    <span className="cut-bin-line">{entry.narration || "No narration"}</span>
                   </span>
                 </button>
-              );
+                {omitted && <button className="btn-text cut-restore" disabled={busy} onClick={() => toggleScene(n)}>Restore scene {n}</button>}
+                {!omitted && (blockReason(entry, script) || have) && <p className="cut-bin-state">{blockReason(entry, script) ? "Needs review" : "Take ready"}</p>}
+              </li>;
             })}
+          </ol>
+          {(order || excluded.length > 0) && <button type="button" className="btn-text cut-reset" disabled={busy}
+            onClick={() => { setOrder(undefined); setExcluded([]); setCutNotice('All scenes restored to script order.'); cutsChanged(); }}>
+            Restore script order and include all
+          </button>}
+        </aside>
+
+        <div className="cut-monitor">
+          <div className="cut-monitor-heading"><h3>{resultUrl ? "Rendered cut" : "Scene preview"}</h3>
+            <span className="cut-monitor-time">{frameLabel(frame)} / {frameLabel(total)}</span></div>
+          <div className="cut-screen" data-format={format}>
+            {resultUrl && mic.state === 'idle' ? <video ref={preview} src={resultUrl} controls playsInline
+              onLoadedMetadata={e => { e.currentTarget.currentTime = cursor / FPS; }}
+              onTimeUpdate={e => {
+                const at = Math.round(e.currentTarget.currentTime * FPS);
+                setCursor(at);
+                const atScene = sceneAtFrame(scenes, at);
+                if (atScene) setActive(atScene.shot.shot_number);
+              }}
+              aria-label="Preview rendered cut" />
+              : shot?.media_asset?.url ? <img src={shot.media_asset.url} alt={"Staged visual for scene " + number} />
+              : <div className="cut-screen-empty"><Image size={25} aria-hidden /><span>{shot ? "No visual added" : "No scene in this cut"}</span></div>}
           </div>
+          <div className="cut-monitor-controls">
+            <button className="btn-icon" aria-label="Previous scene" title="Previous scene"
+              disabled={busy || sceneIndex <= 0} onClick={() => select(scenes[sceneIndex - 1].shot.shot_number)}><SkipBack size={19} aria-hidden /></button>
+            <input aria-label="Timeline playhead" className="cut-seek" type="range" min="0" max={Math.max(1, total)} value={frame}
+              disabled={busy || !scenes.length} onChange={e => seek(Number(e.target.value))} />
+            <button className="btn-icon" aria-label="Next scene" title="Next scene"
+              disabled={busy || sceneIndex < 0 || sceneIndex >= scenes.length - 1} onClick={() => select(scenes[sceneIndex + 1].shot.shot_number)}><SkipForward size={19} aria-hidden /></button>
+          </div>
+          {!resultUrl && <p className="cut-preview-hint">{shot?.broll?.trim() || "Render the cut to preview picture and voice together."}</p>}
+          {result && <div className="flex flex-wrap gap-2">
+            <button className="btn" onClick={() => saveBlob(result.zip, project.working_slug + '-' + format + '-cut.zip')}>Download video and captions</button>
+            {result.video && <button className="btn" onClick={() => onPublish(result.video!)}>Use in Prepare post</button>}
+          </div>}
         </div>
-      </div>}
-      {shot && current && number !== undefined && (
-        <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] border-y border-line py-4">
-          <div className="min-w-0 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3>Scene {number}</h3>
-              {scenes.length > 1 && <div className="flex gap-3">
-                <button className="btn-text min-h-[44px]" disabled={busy || sceneIndex < 1}
-                  onClick={() => select(scenes[sceneIndex - 1].shot.shot_number)}>Previous scene</button>
-                <button className="btn-text min-h-[44px]" disabled={busy || sceneIndex >= scenes.length - 1}
-                  onClick={() => select(scenes[sceneIndex + 1].shot.shot_number)}>Next scene</button>
-              </div>}
-            </div>
-            <p className="meta">{frameLabel(current.start)} to {frameLabel(current.start + current.frames)}</p>
-            <div className="flex flex-wrap gap-2">
-              <button className="btn min-h-[44px]" disabled={busy || sceneIndex <= 0} onClick={() => move(sceneIndex - 1)}>Move earlier</button>
-              <button className="btn min-h-[44px]" disabled={busy || sceneIndex >= scenes.length - 1} onClick={() => move(sceneIndex + 1)}>Move later</button>
-              <button className="btn-text min-h-[44px]" disabled={busy} onClick={() => toggleScene(number)}>Leave out</button>
-            </div>
-            <div className="flex flex-wrap items-end gap-2">
-              <label className="text-sm">Scene length (seconds)
-                <input type="number" className="field mt-1 block w-28" min="1" max={profile.minutes * 60}
-                  step="any" value={durationText} placeholder={String(Math.max(1, shot.duration_seconds || 0).toFixed(1))}
-                  disabled={busy} onChange={e => setDurationText(e.target.value)} />
-              </label>
-              <button className="btn min-h-[44px]" disabled={busy || !durationOk || durationFrames === holds[number]}
-                onClick={() => { setHolds(all => ({ ...all, [number]: durationFrames })); cutsChanged(); }}>Apply length</button>
-              {holds[number] !== undefined && <button className="btn-text min-h-[44px]" disabled={busy}
-                onClick={() => { setHolds(all => { const next = { ...all }; delete next[number]; return next; }); cutsChanged(); }}>Use script timing</button>}
-            </div>
-            {shot.media_asset?.url && <img src={shot.media_asset.url} alt="Staged visual for this scene"
-              className="max-h-36 max-w-full object-contain rounded" />}
-            <p className="text-sm leading-relaxed whitespace-pre-wrap">{shot.narration}</p>
-            {blockReason(shot, script) && <Alert tone="warn">This scene needs an evidence or script fix before it can export. <button className="btn-text" onClick={onScript}>Open script</button></Alert>}
-          </div>
-          <div className="min-w-0 space-y-3">
+
+        {shot && current && number !== undefined && <aside className="cut-inspector" aria-label="Selected scene script and controls">
+          <div className="cut-inspector-head"><div>
+            <h3>Scene {number} script</h3>
+            <p className="meta">{frameLabel(current.start)} → {frameLabel(current.start + current.frames)}{readSeconds > 0 ? " · about " + readSeconds + "s to read" : ""}</p>
+          </div><button className="btn-icon" title="Copy narration" aria-label="Copy narration" disabled={!shot.narration?.trim()} onClick={copy}><Copy size={18} aria-hidden /></button></div>
+          <p className="cut-narration">{shot.narration.trim() || "No narration written for this scene."}</p>
+          <button className="btn-text" disabled={busy} onClick={() => onScript(shot)}>Open this line in Script</button>
+          {shot.citations.length > 0 && <details className="cut-citations">
+            <summary>{shot.citations.length} source{shot.citations.length === 1 ? "" : "s"}</summary>
+            <ul>{shot.citations.map((citation, i) => <li key={i}>
+              {citation.url && /^https?:\/\//i.test(citation.url) ? <a className="link" href={citation.url} target="_blank" rel="noopener noreferrer">{citation.text || citation.url}</a> : citation.text || "Source " + (i + 1)}
+            </li>)}</ul>
+          </details>}
+          {blockReason(shot, script) && <Alert tone="warn">This scene needs review before export. <button className="btn-text" onClick={() => onScript(shot)}>Review line</button></Alert>}
+          <div className="cut-tools">
+            <h3>Voiceover</h3>
             <div className="flex flex-wrap gap-2">
               {mic.state === 'recording' ? <button className="btn btn-primary min-h-[44px]" onClick={mic.stop}>Stop recording</button>
                 : mic.state === 'permission' ? <button className="btn min-h-[44px]" onClick={mic.cancel}>Cancel mic request</button>
@@ -369,33 +392,78 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
                 }}>Remove take</button>
               </div>
             </>}
-            <p className="meta">Cut edits and takes are temporary. Download the finished cut or save takes before refreshing.</p>
+
+          </div>
+          <details className="cut-scene-tools">
+            <summary>Scene timing and order</summary>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="text-sm">Length (seconds)<input type="number" className="field mt-1 block w-24" min="1" max={profile.minutes * 60}
+                  step="any" value={durationText} placeholder={String(Math.max(1, shot.duration_seconds || 0).toFixed(1))}
+                  disabled={busy} onChange={e => setDurationText(e.target.value)} /></label>
+              <button className="btn" disabled={busy || !durationOk || durationFrames === holds[number]}
+                onClick={() => { setHolds(all => ({ ...all, [number]: durationFrames })); cutsChanged(); }}>Apply length</button>
+              {holds[number] !== undefined && <button className="btn-text" disabled={busy}
+                onClick={() => { setHolds(all => { const next = { ...all }; delete next[number]; return next; }); cutsChanged(); }}>Use script timing</button>}
+            </div>
+            <div className="flex flex-wrap gap-2 mt-2">
+              <button className="btn" disabled={busy || sceneIndex <= 0} onClick={() => move(sceneIndex - 1)}>Move earlier</button>
+              <button className="btn" disabled={busy || sceneIndex >= scenes.length - 1} onClick={() => move(sceneIndex + 1)}>Move later</button>
+              <button className="btn-text" disabled={busy} onClick={() => toggleScene(number)}>Leave out</button>
+            </div>
+          </details>
+        </aside>}
+      </div>
+
+      {!!scenes.length && <div className="cut-timeline" aria-label="Scene tracks">
+        <div className="cut-timeline-head">
+          <h3>Timeline</h3>
+          <div className="flex items-center gap-2">
+            <button className="btn-icon" title="Zoom out" aria-label="Zoom out" disabled={zoom === 0} onClick={() => setZoom(zoom - 1)}><Minus size={17} aria-hidden /></button>
+            <span className="meta">{pixelsPerSecond}px/s</span>
+            <button className="btn-icon" title="Zoom in" aria-label="Zoom in" disabled={zoom === zoomSteps.length - 1} onClick={() => setZoom(zoom + 1)}><Plus size={17} aria-hidden /></button>
           </div>
         </div>
-      )}
-      {error && <Alert>{error}</Alert>}
-      {working && <p role="status" className="meta">{working}</p>}
-      {!!scenes.length && (
-        <div className="space-y-3">
-          {blocked.length > 0 && <p className="text-sm text-warn">Fix or leave out scenes needing review: {blocked.map(s => s.shot_number).join(', ')}.</p>}
-          {total > maxFrames && <p className="text-sm text-warn">This cut is longer than {profile.minutes} minutes. Trim takes or choose fewer scenes.</p>}
-          {bytes > maxBytes && <p className="text-sm text-warn">The takes exceed {profile.totalMB} MB. Trim or use smaller files.</p>}
-          {unavailable && <p className="text-sm text-warn">This server is missing the tools needed to render the selected language.</p>}
-          {count < scenes.length && <p className="meta">{count ? `${scenes.length - count} ${scenes.length - count === 1 ? 'scene' : 'scenes'} will be silent.` : 'No voiceover yet. You can still render a silent preview.'}</p>}
-          <button className="btn btn-primary min-h-[44px]" disabled={busy || !!blocked.length || scenes.length > profile.scenes ||
-            total > maxFrames || bytes > maxBytes || unavailable} onClick={make}>Render cut</button>
-        </div>
-      )}
-      {result && <div className="space-y-3 border-t border-line pt-4">
-        <h3>Rendered cut</h3>
-        {resultUrl && mic.state === 'idle' && <video ref={preview} src={resultUrl} controls playsInline className="max-h-96 max-w-full rounded" aria-label="Preview rendered cut" />}
-        {result.video && <p className="meta">Select a scene in the timeline to jump to it in this preview.</p>}
-        <p className="meta">Captions are timed from the script, not transcribed. Review them against your read.</p>
-        <div className="flex flex-wrap gap-2">
-          <button className="btn min-h-[44px]" onClick={() => saveBlob(result.zip, `${project.working_slug}-${format}-cut.zip`)}>Download video and captions</button>
-          {result.video && <button className="btn min-h-[44px]" onClick={() => onPublish(result.video!)}>Use this video in Prepare post</button>}
+        <div className="cut-track-grid">
+          <div className="cut-lane-labels" aria-hidden><span>Time</span><span>V1 Picture</span><span>A1 Voice</span></div>
+          <div ref={rail} className="cut-lane-scroll">
+            <div className="cut-lanes" style={{ width: laneWidth }}>
+              <div className="cut-ruler">
+                {ticks.map(tick => <span key={tick} style={{ left: px(tick) }}>{frameLabel(tick)}</span>)}
+              </div>
+              {scenes.map(s => {
+                const n = s.shot.shot_number, have = validTake(s.shot), selectedScene = number === n;
+                return <React.Fragment key={n}>
+                  <button ref={selectedScene ? selectedButton : undefined} type="button" disabled={busy}
+                    className="cut-clip cut-picture-clip" style={{ left: px(s.start), width: px(s.frames) }}
+                    aria-pressed={selectedScene} title={"Scene " + n + " — " + s.shot.act_title}
+                    aria-label={"Scene " + n + ", " + frameLabel(s.start) + ", " + (have ? "take added" : "no take")} onClick={() => select(n)}>
+                    {s.shot.media_asset?.url && <img src={s.shot.media_asset.url} alt="" />}
+                    <span>{n} {s.shot.act_title}</span>
+                  </button>
+                  <button type="button" disabled={busy} aria-pressed={selectedScene}
+                    className={"cut-clip cut-voice-clip" + (have ? " cut-has-take" : "")}
+                    style={{ left: px(s.start), width: px(have ? Math.max(1, s.take) : s.frames) }}
+                    title={have ? have.seconds.toFixed(1) + "s voice take" : "No voice take"}
+                    aria-label={"Voice for scene " + n + (have ? ", take added" : ", empty")}
+                    onClick={() => select(n)}>{have ? have.seconds.toFixed(1) + "s voice" : "No take"}</button>
+                </React.Fragment>;
+              })}
+              <div className="cut-credits" style={{ left: px(endOfScenes), width: px(total - endOfScenes) }}>Credits</div>
+              <div className="cut-playhead" aria-hidden style={{ left: px(frame) }} />
+            </div>
+          </div>
         </div>
       </div>}
+      <div className="cut-status">
+        <p role="status" className="meta">{cutNotice || "Cut edits and takes are temporary. Save them before refreshing."}</p>
+        {!!blocked.length && <p className="text-sm text-warn">Fix or leave out scenes needing review: {blocked.map(s => s.shot_number).join(', ')}.</p>}
+        {scenes.length > profile.scenes && <p className="text-sm text-warn">This format supports {profile.scenes} scenes. Leave some out or switch formats.</p>}
+        {total > maxFrames && <p className="text-sm text-warn">Trim the cut to {profile.minutes} minutes including credits.</p>}
+        {bytes > maxBytes && <p className="text-sm text-warn">Voice takes exceed the {profile.totalMB} MB limit.</p>}
+        {unavailable && <p className="text-sm text-warn">The server is missing the tools to render this language.</p>}
+        {!!scenes.length && count < scenes.length && <p className="meta">{count ? (scenes.length - count) + " scene(s) will be silent." : "No voiceover yet. You can still render a silent preview."}</p>}
+        {result && <p className="meta">Captions follow the script timing. Check them against your read before publishing.</p>}
+      </div>
     </section>
   );
 };

@@ -81,3 +81,38 @@ export async function kitVideo(kit: Blob, format: VideoFormat = 'short', narrate
   }
   throw new Error('Couldn’t open the video preview. Download the recording kit and open the MP4 inside it.');
 }
+
+
+export type RunningScene = {
+  start: number;
+  frames: number;
+  shot: { shot_number: number; narration: string; broll?: string | null; citations?: { text?: string | null; url?: string | null }[] };
+};
+
+export function sceneAtFrame<T extends RunningScene>(scenes: readonly T[], frame: number): T | undefined {
+  return scenes.find(scene => frame >= scene.start && frame < scene.start + scene.frames);
+}
+
+export function timelineTicks(total: number, pixelsPerSecond: number): number[] {
+  const stride = [1, 2, 5, 10, 20, 30, 60, 120, 300].find(seconds => seconds * pixelsPerSecond >= 70) ?? 300;
+  return Array.from({ length: Math.ceil(total / (stride * FPS)) }, (_, i) => i * stride * FPS);
+}
+
+export function sceneScript(title: string, scenes: readonly RunningScene[]): string {
+  return [title, ...scenes.map((scene, i) => [
+    "Scene " + scene.shot.shot_number + " · cut position " + (i + 1),
+    frameLabel(scene.start) + " → " + frameLabel(scene.start + scene.frames),
+    "",
+    scene.shot.narration.trim() || "No narration written for this scene.",
+    ...(scene.shot.broll?.trim() ? ["", "Picture cue: " + scene.shot.broll.trim()] : []),
+    ...(scene.shot.citations?.length ? ["", ...scene.shot.citations.map(c => {
+      const url = c.url && /^https?:\/\//i.test(c.url) ? c.url : "";
+      return "Source: " + (c.text?.trim() || url || "See script evidence") + (url && c.text?.trim() ? " — " + url : "");
+    })] : []),
+  ].join("\n"))].join("\n\n") + "\n";
+}
+
+export function narrationSeconds(text: string, wordsPerMinute = 145): number {
+  const wordCount = text.trim().split(/\s+/).filter(Boolean).length;
+  return Math.ceil(wordCount / (wordsPerMinute > 0 ? wordsPerMinute : 145) * 60);
+}
