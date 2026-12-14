@@ -2,8 +2,8 @@ import React, { useState } from 'react';
 import { Alert, Dialog } from './ui';
 import { LANGUAGES } from '../languages';
 
-export const NewProjectDialog: React.FC<{ onCreate: (title: string, language: string) => Promise<void>; onClose: () => void }> = ({ onCreate, onClose }) => {
-  const [title, setTitle] = useState('');
+export const NewProjectDialog: React.FC<{ onCreate: (title: string, language: string) => Promise<void>; onClose: () => void; initialTitle?: string }> = ({ onCreate, onClose, initialTitle = '' }) => {
+  const [title, setTitle] = useState(initialTitle);
   const [language, setLanguage] = useState('en');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

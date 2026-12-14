@@ -116,7 +116,7 @@ Open **Script → Prepare post** after exporting or editing the finished MP4. Wi
 
 ### India source desk and evidence review
 
-For India coverage, open **India source desk** under the script’s reports. The **Historical event worksheet** there separates the timeline, evidence for and against a theory, and unresolved questions. Notes stay in the current draft until you download them; use primary documents rather than counting repeated articles as independent evidence.
+**Investigations** is a separate workspace from **News**. Use **Historical events** to reconstruct a timeline from primary records, or **Conspiracy theories** to compare supporting and contrary evidence and note open questions. Download either worksheet before refreshing. Starting a video project copies only the title and does not use the news feed. The **India source desk** still lives under the script’s Reports.
 
 For infrastructure facts, open **Evidence → Edit line → Infrastructure stage**. Choose announced, approved, contract awarded or completed, then select a cited report and paste a single exact sentence that states the stage. The English phrase check flags missing passages, future or conditional language, and stage mismatches; it is not a truth guarantee or a check that the evidence refers to the same project. Keep the human source review. Tagged shots without matching evidence cannot be included in the recording kit, and are excluded from the timed production timeline. Existing untagged shots keep their previous behavior.
 
