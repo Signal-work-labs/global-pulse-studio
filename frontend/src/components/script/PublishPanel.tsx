@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { NarrationScript, Project } from '../../types';
 import { cleanHashtags, destinations, Platform, postCopy, suggestedTags, videoFormat, videoIssue } from '../../publish';
 import { Alert, saveBlob } from '../ui';
+import { ThumbnailEditor } from './ThumbnailEditor';
 
 const steps = ['Final video', 'Post details', 'Review'];
 const headings = ['Preview your final cut', 'Write your post', 'Check before publishing'];
@@ -37,6 +38,7 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
   const [checks, setChecks] = useState<boolean[]>([false, false, false]);
   const heading = useRef<HTMLHeadingElement>(null);
   const previousImport = useRef<File>();
+  const video = useRef<HTMLVideoElement>(null);
   const current = editions[platform];
   const tags = cleanHashtags(current.tags);
   const text = postCopy(current.description, credits, tags, aiNarration);
@@ -97,14 +99,14 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
     `post-${platform}.txt`,
   );
 
-  return open ? (
-    <section className="mx-auto max-w-2xl space-y-5" aria-label="Prepare post">
+  return (
+    <section hidden={!open} className="mx-auto max-w-2xl space-y-5" aria-label="Prepare post">
         <ol aria-label="Publishing steps" className="grid grid-cols-3 gap-2 text-sm border-b border-line">
           {steps.map((label, i) => <li key={label} aria-current={step === i ? 'step' : undefined}
             className={step === i ? 'border-b-2 border-accent pb-3 font-semibold text-accent' : 'pb-3 text-muted'}>{i + 1}. {label}</li>)}
         </ol>
         <h2 ref={heading} tabIndex={-1}>{headings[step]}</h2>
-        {step === 0 && <section className="space-y-3">
+        <section hidden={step !== 0} className="space-y-3">
           <p className="meta">Choose the finished MP4, not the recording-kit ZIP. The video stays in this browser until you upload it on the platform.</p>
           <label className="block"><span className="label">Final MP4</span>
             <input className="field w-full" type="file" accept=".mp4,video/mp4" onChange={e => {
@@ -115,7 +117,7 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
           {error && <Alert>{error}</Alert>}
           {file && <div className="space-y-2">
             <p className="text-sm font-semibold break-all">{file.name}</p>
-            {url && <video key={url} src={url} controls playsInline preload="metadata"
+            {url && <video ref={video} key={url} src={url} controls playsInline preload="metadata"
               aria-label="Preview final video" className="mx-auto max-h-[48vh] w-auto max-w-full rounded bg-nav object-contain"
               onLoadedMetadata={e => {
                 const v = e.currentTarget;
@@ -129,7 +131,8 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
             {problem && <p className="text-sm text-warn">{problem}</p>}
           </div>}
           {!file && <button type="button" className="btn-text min-h-[44px]" onClick={onExport}>Need a video? Open export tools</button>}
-        </section>}
+          <ThumbnailEditor title={name} video={video} />
+        </section>
         {step === 1 && <section className="space-y-3">
           <fieldset className="flex flex-wrap gap-3">
             <legend className="label">Where are you posting?</legend>
@@ -210,5 +213,5 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
               : <button className="btn btn-primary min-h-[44px]" disabled>{destinations[platform].action}</button>}
         </div>
     </section>
-  ) : null;
+  );
 };
