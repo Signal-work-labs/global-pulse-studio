@@ -14,7 +14,7 @@ from bs4 import BeautifulSoup
 
 from app.config import settings
 from app.models.source import Article
-from app.services.ingester import block_private_hosts
+from app.services.public_http import public_client
 
 logger = logging.getLogger(__name__)
 
@@ -70,11 +70,10 @@ async def fetch_page_text(client: httpx.AsyncClient, url: str) -> str:
 
 def web_client() -> httpx.AsyncClient:
     """HTTP client for fetching third-party pages: same internal-address blocking as feed scans."""
-    return httpx.AsyncClient(
+    return public_client(
         timeout=FETCH_TIMEOUT_SECONDS,
         follow_redirects=True,
         headers={"User-Agent": settings.USER_AGENT},
-        event_hooks={"request": [block_private_hosts]},
     )
 
 
