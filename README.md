@@ -61,7 +61,7 @@ Global Pulse Studio transforms noisy international reporting into structured doc
 
 ### 1. Install Dependencies
 
-**Backend (Python 3.10+)**:
+**Backend (Python 3.11.5+)**:
 ```bash
 cd backend
 pip install -r requirements.txt
