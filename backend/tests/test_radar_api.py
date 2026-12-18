@@ -21,7 +21,7 @@ async def test_seed_and_list_sources(client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_create_custom_source(client: AsyncClient):
+async def test_create_custom_source(as_admin, client: AsyncClient):
     """Verify adding a custom intelligence feed."""
     payload = {
         "id": "isw_updates",
@@ -180,14 +180,14 @@ async def test_fact_check_error_does_not_leak_api_key(client: AsyncClient, db_se
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("field", ["feed_url", "homepage_url"])
-async def test_create_source_rejects_non_http_urls(client: AsyncClient, field):
+async def test_create_source_rejects_non_http_urls(as_admin, client: AsyncClient, field):
     payload = {"id": "bad", "name": "Bad", "feed_url": "https://ok.example/rss", field: "file:///etc/passwd"}
     res = await client.post("/api/radar/sources", json=payload)
     assert res.status_code == 422
 
 
 @pytest.mark.asyncio
-async def test_create_source_duplicate_feed_url_is_409(client: AsyncClient):
+async def test_create_source_duplicate_feed_url_is_409(as_admin, client: AsyncClient):
     base = {"name": "A", "feed_url": "https://dup.example/rss"}
     assert (await client.post("/api/radar/sources", json={**base, "id": "a"})).status_code == 201
     res = await client.post("/api/radar/sources", json={**base, "id": "b"})
@@ -248,7 +248,7 @@ async def test_india_focus_pages_after_filtering(client: AsyncClient, db_session
 
 
 @pytest.mark.asyncio
-async def test_update_source_partial_fields(client: AsyncClient):
+async def test_update_source_partial_fields(as_admin, client: AsyncClient):
     await client.post("/api/radar/sources", json={"id": "e", "name": "Old", "feed_url": "https://e.example/rss"})
     await client.post("/api/radar/sources", json={"id": "f", "name": "F", "feed_url": "https://f.example/rss"})
 
@@ -365,3 +365,9 @@ async def test_clusters_list_newest_first(client: AsyncClient, db_session):
     await db_session.commit()
     res = await client.get("/api/radar/clusters")
     assert [c["id"] for c in res.json()] == ["new_small", "mid", "old_big"]
+
+@pytest.mark.asyncio
+async def test_custom_feed_changes_require_admin(client: AsyncClient):
+    payload = {"id": "new", "name": "New", "feed_url": "https://example.com/feed"}
+    assert (await client.post("/api/radar/sources", json=payload)).status_code == 403
+    assert (await client.patch("/api/radar/sources/bbc_world", json={"is_active": False})).status_code == 403

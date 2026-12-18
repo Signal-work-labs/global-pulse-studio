@@ -2193,7 +2193,7 @@ async def upload_media_asset(project_id: str, request: Request, db: AsyncSession
             raise HTTPException(status_code=422, detail="Choose an image and a positive shot number.")
         content_type = (file.content_type or "").lower()
         if content_type not in IMAGE_FORMATS:
-            raise HTTPException(status_code=400, detail="Supported formats: JPEG, PNG, WebP.")
+            raise HTTPException(status_code=400, detail="Unsupported file type. Supported formats: JPEG, PNG, WebP.")
         body = await file.read(IMAGE_MAX_BYTES + 1)
         if len(body) > IMAGE_MAX_BYTES:
             raise HTTPException(status_code=413, detail="Image uploads must be 10 MB or smaller.")

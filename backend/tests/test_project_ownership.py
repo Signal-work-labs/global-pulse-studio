@@ -1,4 +1,4 @@
-"""Work is shared; only admins delete it (a creator may remove a project that never got a script)."""
+"""Project access for separate creators and explicitly shared workspaces."""
 import pytest
 from sqlalchemy import create_engine, inspect, text
 
@@ -21,7 +21,8 @@ def sign_in(client, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_teammate_can_edit_but_not_delete(client, sign_in):
+async def test_teammate_can_edit_but_not_delete(client, sign_in, monkeypatch):
+    monkeypatch.setattr(settings, "SHARED_PROJECTS", True)
     await sign_in("editor@example.com")
     created = (await client.post("/api/projects", json={"title": "Hormuz", "owner_email": "mate@example.com"})).json()
     assert created["owner_email"] == "editor@example.com"  # never taken from the request body
@@ -87,3 +88,19 @@ async def test_only_admins_delete_scripted_projects_facts_images_and_feeds(clien
     await sign_in("boss@example.com")
     for url in urls:
         assert (await client.delete(url)).status_code == 204, url
+
+@pytest.mark.asyncio
+async def test_private_projects_are_inaccessible_to_another_allowed_account(client, sign_in, monkeypatch):
+    monkeypatch.setattr(settings, "SHARED_PROJECTS", False)
+    await sign_in("editor@example.com")
+    project = (await client.post("/api/projects", json={"title": "Private draft"})).json()
+    url = f"/api/projects/{project['id']}"
+    assert (await client.get(url)).status_code == 200
+    await sign_in("mate@example.com")
+    assert (await client.get("/api/projects")).json() == []
+    assert (await client.get("/api/projects/overview")).json() == []
+    for suffix in ("", "/script", "/claims", "/assets", "/export"):
+        assert (await client.get(url + suffix)).status_code == 404
+    assert (await client.patch(url, json={"title": "Not allowed"})).status_code == 404
+    await sign_in("boss@example.com")
+    assert (await client.get(url)).status_code == 200

@@ -314,7 +314,8 @@ async def test_animatic_endpoint_409_when_all_beats_blocked(client: AsyncClient,
     project = await _seed_project(client, db_session, blocked_script, project_title="All Blocked")
     pid = project["id"]
 
-    res = await client.post(f"/api/projects/{pid}/production-package/animatic")
+    with patch("app.services.render.toolchain_status", return_value={"available": True}):
+        res = await client.post(f"/api/projects/{pid}/production-package/animatic")
     assert res.status_code == 409
     assert "Nothing to render" in res.json()["detail"]
 
