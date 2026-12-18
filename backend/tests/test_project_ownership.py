@@ -45,7 +45,7 @@ async def test_admin_deletes_any_project_including_ownerless(client, db_session,
     owned = (await client.post("/api/projects", json={"title": "Owned"})).json()["id"]
     db_session.add(Project(id="old", title="Old", working_slug="old"))
     await db_session.commit()
-    assert (await client.delete("/api/projects/old")).status_code == 403
+    assert (await client.delete("/api/projects/old")).status_code == 404
 
     await sign_in("boss@example.com")
     assert (await client.get("/api/auth/me")).json()["is_admin"] is True
