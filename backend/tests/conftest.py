@@ -45,16 +45,17 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
 
 
 @pytest_asyncio.fixture(scope="function")
-async def client(db_session: AsyncSession, isolate_from_local_env) -> AsyncGenerator[AsyncClient, None]:
+async def client(db_session: AsyncSession, isolate_from_local_env, monkeypatch) -> AsyncGenerator[AsyncClient, None]:
     """Signed-in HTTP client wired to FastAPI app with overridden DB session."""
     async def override_get_db():
         yield db_session
 
+    monkeypatch.setattr(auth, "AsyncSessionLocal", TestingSessionLocal)
     app.dependency_overrides[get_db] = override_get_db
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as test_client:
-        test_client.cookies.set(auth.SESSION_COOKIE, auth.sign({"email": "editor@example.com"}, 600), domain="testserver.local", path="/")
+        test_client.cookies.set(auth.SESSION_COOKIE, await auth.issue_session("editor@example.com", 600), domain="testserver.local", path="/")
         yield test_client
 
     app.dependency_overrides.clear()
