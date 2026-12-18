@@ -439,7 +439,7 @@ export const api = {
 
   async downloadAnimatic(projectId: string, options?: { withAudio?: boolean; voice?: string }): Promise<Blob> {
     const url = this.getAnimaticUrl(projectId, { ...options, download: true });
-    const res = await fetch(url);
+    const res = await fetch(url, { method: 'POST' });
     if (!res.ok) throw await apiError(res);
     return res.blob();
   },

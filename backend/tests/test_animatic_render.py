@@ -259,14 +259,14 @@ async def _seed_project(client: AsyncClient, db_session, script_obj, *, project_
 
 @pytest.mark.asyncio
 async def test_animatic_endpoint_404(client: AsyncClient):
-    res = await client.get("/api/projects/proj_nonexistent/production-package/animatic")
+    res = await client.post("/api/projects/proj_nonexistent/production-package/animatic")
     assert res.status_code == 404
 
 
 @pytest.mark.asyncio
 async def test_animatic_endpoint_404_no_script(client: AsyncClient):
     project = (await client.post("/api/projects", json={"title": "Scriptless"})).json()
-    res = await client.get(f"/api/projects/{project['id']}/production-package/animatic")
+    res = await client.post(f"/api/projects/{project['id']}/production-package/animatic")
     assert res.status_code == 404
     assert "No narration script yet" in res.json()["detail"]
 
@@ -291,7 +291,7 @@ async def test_animatic_endpoint_503_when_toolchain_missing(client: AsyncClient,
     pid = project["id"]
 
     with patch("app.services.render.toolchain_status", return_value={"available": False, "missing": ["ffmpeg", "Pillow"]}):
-        res = await client.get(f"/api/projects/{pid}/production-package/animatic")
+        res = await client.post(f"/api/projects/{pid}/production-package/animatic")
         assert res.status_code == 503
         assert "Render toolchain missing" in res.json()["detail"]
 
@@ -314,7 +314,7 @@ async def test_animatic_endpoint_409_when_all_beats_blocked(client: AsyncClient,
     project = await _seed_project(client, db_session, blocked_script, project_title="All Blocked")
     pid = project["id"]
 
-    res = await client.get(f"/api/projects/{pid}/production-package/animatic")
+    res = await client.post(f"/api/projects/{pid}/production-package/animatic")
     assert res.status_code == 409
     assert "Nothing to render" in res.json()["detail"]
 
@@ -328,7 +328,7 @@ async def test_animatic_endpoint_success_silent(client: AsyncClient, db_session)
     project = await _seed_project(client, db_session, script)
     pid = project["id"]
 
-    res = await client.get(f"/api/projects/{pid}/production-package/animatic")
+    res = await client.post(f"/api/projects/{pid}/production-package/animatic")
     assert res.status_code == 200
     assert res.headers["content-type"].startswith("video/mp4")
     assert "inline; filename=" in res.headers["content-disposition"]
@@ -345,7 +345,7 @@ async def test_animatic_endpoint_attachment_download(client: AsyncClient, db_ses
     project = await _seed_project(client, db_session, script)
     pid = project["id"]
 
-    res = await client.get(f"/api/projects/{pid}/production-package/animatic?download=true")
+    res = await client.post(f"/api/projects/{pid}/production-package/animatic?download=true")
     assert res.status_code == 200
     assert "attachment; filename=" in res.headers["content-disposition"]
 
@@ -361,12 +361,12 @@ async def test_animatic_endpoint_with_tts_audio(client: AsyncClient, db_session)
     fake_wav = _dummy_wav(duration_seconds=2.0)
 
     with patch("app.services.gemini.request_audio", return_value=fake_wav) as tts:
-        res = await client.get(f"/api/projects/{pid}/production-package/animatic?with_audio=true")
+        res = await client.post(f"/api/projects/{pid}/production-package/animatic?with_audio=true")
         assert res.status_code == 200
         assert res.headers["content-type"].startswith("video/mp4")
         assert len(res.content) > 1000
         assert tts.call_count == 2  # one call per line that made the timeline
-        assert (await client.get(f"/api/projects/{pid}/production-package/animatic?with_audio=true")).status_code == 200
+        assert (await client.post(f"/api/projects/{pid}/production-package/animatic?with_audio=true")).status_code == 200
         assert tts.call_count == 2  # unchanged lines come from the cache
 
 

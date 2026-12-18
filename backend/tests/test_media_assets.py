@@ -127,7 +127,7 @@ async def test_upload_replaces_existing_shot_asset(client: AsyncClient, db_sessi
     id1 = res1.json()["id"]
 
     # Second upload for the same shot replaces it
-    f2 = {"file": ("second.jpg", _dummy_image_bytes(1000, 800), "image/jpeg")}
+    f2 = {"file": ("second.png", _dummy_image_bytes(1000, 800), "image/png")}
     res2 = await client.post(f"/api/projects/{pid}/assets", data={"shot_number": "1"}, files=f2)
     assert res2.status_code == 200
     id2 = res2.json()["id"]
@@ -303,3 +303,39 @@ async def test_request_image_decodes_inline_data(monkeypatch):
     monkeypatch.setattr(gemini.httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(handler)))
     assert await gemini.request_image("a ship") == (png, "image/png")
     assert b'"IMAGE"' in seen["body"]
+
+@pytest.mark.asyncio
+async def test_invalid_image_does_not_replace_existing_asset(client, db_session):
+    project = await _seed_project(client, db_session, _sample_script())
+    url = f"/api/projects/{project['id']}/assets"
+    valid = await client.post(url, data={"shot_number": "1"},
+                              files={"file": ("valid.png", _dummy_image_bytes(), "image/png")})
+    assert valid.status_code == 200
+    invalid = await client.post(url, data={"shot_number": "1"},
+                                files={"file": ("broken.png", b"not an image", "image/png")})
+    assert invalid.status_code == 422
+    mismatch = await client.post(url, data={"shot_number": "1"},
+                                 files={"file": ("mismatch.jpg", _dummy_image_bytes(), "image/jpeg")})
+    assert mismatch.status_code == 422
+    assert [asset["id"] for asset in (await client.get(url)).json()] == [valid.json()["id"]]
+
+
+@pytest.mark.asyncio
+async def test_image_stream_enforces_request_limit(client, db_session, monkeypatch):
+    from app.routers import projects
+
+    monkeypatch.setattr(projects, "IMAGE_MAX_BYTES", 1024)
+    project = await _seed_project(client, db_session, _sample_script())
+    url = f"/api/projects/{project['id']}/assets"
+
+    async def upload():
+        yield (b"--example\r\nContent-Disposition: form-data; name=shot_number\r\n\r\n1\r\n"
+               b"--example\r\nContent-Disposition: form-data; name=file; filename=large.png\r\n"
+               b"Content-Type: image/png\r\n\r\n")
+        for _ in range(8):
+            yield b"z" * (16 * 1024)
+        yield b"\r\n--example--\r\n"
+
+    res = await client.post(url, headers={"content-type": "multipart/form-data; boundary=example"}, content=upload())
+    assert res.status_code == 413
+    assert (await client.get(url)).json() == []
