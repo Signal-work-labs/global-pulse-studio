@@ -34,12 +34,12 @@ export const Feeds: React.FC<Props> = (p) => {
         </div>
         <div className="flex flex-wrap gap-3 shrink-0">
           <button className="btn" onClick={p.onSeedDefaults} disabled={p.isSeeding}>{p.isSeeding ? 'Adding…' : 'Add default feeds'}</button>
-          <button className="btn btn-primary" onClick={() => setDialog('new')}>Add feed</button>
+          {p.onDelete && <button className="btn btn-primary" onClick={() => setDialog('new')}>Add feed</button>}
         </div>
       </header>
 
       {p.loading ? <Skeleton label="Loading feeds" /> : p.sources.length === 0 ? (
-        <Empty title="No feeds yet"><p>Add the default feeds, or add your own with an RSS link.</p></Empty>
+        <Empty title="No feeds yet"><p>{p.onDelete ? "Add the default feeds, or add your own with an RSS link." : "Add the default feeds, or ask an admin to add a custom feed."}</p></Empty>
       ) : (
         <div className="rounded-lg border border-line bg-surface">
           <div aria-hidden className={`hidden px-6 py-2.5 border-b border-line bg-raised rounded-t-lg text-sm font-medium text-muted ${GRID}`}>
@@ -57,7 +57,7 @@ export const Feeds: React.FC<Props> = (p) => {
                 <p className="meta">{GOVERNANCE[s.governance_type || ''] || 'Commercial'}</p>
                 <p className="meta tabular-nums"><span className="xl:sr-only">Reliability </span>{Math.round(s.reliability_score * 100)}%</p>
                 <p className="meta"><span className="xl:sr-only">Last fetched </span>{s.last_fetched_at ? new Date(s.last_fetched_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Not yet'}</p>
-                <div className="absolute top-3 right-4 xl:static">
+                {p.onDelete && <div className="absolute top-3 right-4 xl:static">
                   <Menu
                     label={`Actions for ${s.name}`}
                     items={[
@@ -66,7 +66,7 @@ export const Feeds: React.FC<Props> = (p) => {
                       ...(p.onDelete ? [{ label: 'Delete', danger: true, onSelect: () => p.onDelete!(s) }] : []),
                     ]}
                   />
-                </div>
+                </div>}
               </li>
             ))}
           </ul>

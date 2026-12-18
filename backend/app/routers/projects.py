@@ -2,6 +2,7 @@
 import asyncio
 import copy
 import hashlib
+import io
 import logging
 import re
 import shutil
@@ -12,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 import httpx
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status, File, UploadFile, Form
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import PlainTextResponse, Response, FileResponse
 from starlette.datastructures import UploadFile as FormUpload
 from starlette.formparsers import MultiPartException, MultiPartParser
@@ -69,7 +70,25 @@ from app.services.narrative import (
 )
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/projects", tags=["Projects"])
+def _private_project_scope(request: Request):
+    email = auth.session_email(request)
+    if not settings.SHARED_PROJECTS and not auth.is_admin(email):
+        if not email:
+            raise HTTPException(status_code=401, detail="Sign in required.")
+        return Project.owner_email == email
+    return None
+
+
+async def _check_project_access(request: Request, db: AsyncSession = Depends(get_db)):
+    project_id = request.path_params.get("project_id")
+    scope = _private_project_scope(request)
+    if project_id is not None and scope is not None:
+        visible = await db.scalar(select(Project.id).where(Project.id == project_id, scope))
+        if visible is None:
+            raise HTTPException(status_code=404, detail="Project not found.")
+
+
+router = APIRouter(prefix="/api/projects", tags=["Projects"], dependencies=[Depends(_check_project_access)])
 
 
 def slugify(text: str) -> str:
@@ -79,9 +98,12 @@ def slugify(text: str) -> str:
 
 
 @router.get("", response_model=List[ProjectResponse])
-async def list_projects(db: AsyncSession = Depends(get_db)):
+async def list_projects(request: Request, db: AsyncSession = Depends(get_db)):
     """List all creator research projects."""
     stmt = select(Project).order_by(Project.updated_at.desc())
+    scope = _private_project_scope(request)
+    if scope is not None:
+        stmt = stmt.where(scope)
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
@@ -118,15 +140,22 @@ async def _touch(db: AsyncSession, project_id: str) -> None:
 
 
 @router.get("/overview", response_model=List[ProjectOverviewResponse])
-async def projects_overview(db: AsyncSession = Depends(get_db)):
+async def projects_overview(request: Request, db: AsyncSession = Depends(get_db)):
     """Every project with the counts that decide its next step.
 
     shortcut: reads every script to count open lines; store the count on Script past a few hundred projects.
     """
-    projects = (await db.execute(select(Project).order_by(Project.updated_at.desc()))).scalars().all()
-    scripts = dict((await db.execute(select(Script.project_id, Script.content))).all())
+    stmt = select(Project).order_by(Project.updated_at.desc())
+    scope = _private_project_scope(request)
+    if scope is not None:
+        stmt = stmt.where(scope)
+    projects = (await db.execute(stmt)).scalars().all()
+    visible_ids = [project.id for project in projects]
+    scripts = dict((await db.execute(select(Script.project_id, Script.content).where(Script.project_id.in_(visible_ids)))).all())
     counts: dict = {}
-    for pid, claim_status, n in await db.execute(select(Claim.project_id, Claim.status, func.count()).group_by(Claim.project_id, Claim.status)):
+    grouped = (select(Claim.project_id, Claim.status, func.count()).where(Claim.project_id.in_(visible_ids))
+               .group_by(Claim.project_id, Claim.status))
+    for pid, claim_status, n in await db.execute(grouped):
         counts.setdefault(pid, {})[claim_status] = n
     return [
         ProjectOverviewResponse(
@@ -291,7 +320,7 @@ async def update_claim(project_id: str, claim_id: str, payload: ClaimUpdate, req
         claim.status = payload.status
         claim.status_changed_at = datetime.now(timezone.utc)
         claim.status_changed_by = auth.session_email(request)
-        if claim.status in {"confirmed", "disputed", "false"}:
+        if settings.SHARED_PROJECTS and claim.status in {"confirmed", "disputed", "false"}:
             c_hash = hashlib.sha256(verifier._normalize(claim.text).encode("utf-8")).hexdigest()
             cached = await db.get(VerifiedClaimCache, c_hash)
             if not cached:
@@ -346,7 +375,7 @@ async def get_claim_cache_match(project_id: str, claim_id: str, db: AsyncSession
     """Check if a claim was already verified or debunked in a prior project."""
     claim = await _get_claim_or_404(db, project_id, claim_id)
     c_hash = hashlib.sha256(verifier._normalize(claim.text).encode("utf-8")).hexdigest()
-    cached = await db.get(VerifiedClaimCache, c_hash)
+    cached = await db.get(VerifiedClaimCache, c_hash) if settings.SHARED_PROJECTS else None
     if cached and cached.verified_in_project_id != project_id:
         return ClaimCacheMatchResponse(
             has_match=True,
@@ -367,7 +396,7 @@ async def apply_cached_claim_verification(project_id: str, claim_id: str, reques
     """Apply cached verdict and evidence from a prior project's verification."""
     claim = await _get_claim_or_404(db, project_id, claim_id)
     c_hash = hashlib.sha256(verifier._normalize(claim.text).encode("utf-8")).hexdigest()
-    cached = await db.get(VerifiedClaimCache, c_hash)
+    cached = await db.get(VerifiedClaimCache, c_hash) if settings.SHARED_PROJECTS else None
     if not cached:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No cached verification found.")
     claim.status = cached.status
@@ -622,24 +651,25 @@ async def crosscheck_claim_cluster(project_id: str, claim_id: str, db: AsyncSess
         claim.status = "confirmed"
         claim.status_changed_at = datetime.now(timezone.utc)
         claim.status_changed_by = None
-        c_hash = hashlib.sha256(verifier._normalize(claim.text).encode("utf-8")).hexdigest()
-        cached = await db.get(VerifiedClaimCache, c_hash)
-        if not cached:
-            db.add(VerifiedClaimCache(
-                canonical_hash=c_hash,
-                claim_text=claim.text,
-                status=claim.status,
-                epistemic_level=claim.epistemic_level,
-                attributed_to=claim.attributed_to,
-                evidence=claim.evidence or [],
-                verified_in_project_id=project_id,
-            ))
-        else:
-            cached.status = claim.status
-            cached.epistemic_level = claim.epistemic_level
-            cached.attributed_to = claim.attributed_to
-            cached.evidence = claim.evidence or []
-            cached.verified_in_project_id = project_id
+        if settings.SHARED_PROJECTS:
+            c_hash = hashlib.sha256(verifier._normalize(claim.text).encode("utf-8")).hexdigest()
+            cached = await db.get(VerifiedClaimCache, c_hash)
+            if not cached:
+                db.add(VerifiedClaimCache(
+                    canonical_hash=c_hash,
+                    claim_text=claim.text,
+                    status=claim.status,
+                    epistemic_level=claim.epistemic_level,
+                    attributed_to=claim.attributed_to,
+                    evidence=claim.evidence or [],
+                    verified_in_project_id=project_id,
+                ))
+            else:
+                cached.status = claim.status
+                cached.epistemic_level = claim.epistemic_level
+                cached.attributed_to = claim.attributed_to
+                cached.evidence = claim.evidence or []
+                cached.verified_in_project_id = project_id
         await db.commit()
         await db.refresh(claim)
         auto_confirmed = True
@@ -1771,7 +1801,28 @@ async def get_production_package(project_id: str, voice: Optional[str] = None, d
     )
 
 
-_recording_kit_lock = asyncio.Lock()
+# Shared across expensive video operations in this process. Also bound worker
+# concurrency at deployment if running more than one ASGI worker.
+_render_lock = asyncio.Lock()
+
+
+async def _run_render(operation, *args):
+    task = asyncio.create_task(asyncio.to_thread(operation, *args))
+
+    def release_slot(finished):
+        _render_lock.release()
+        if not finished.cancelled():
+            finished.exception()
+
+    task.add_done_callback(release_slot)
+    return await asyncio.shield(task)
+
+
+async def _acquire_render_slot():
+    if _render_lock.locked():
+        raise HTTPException(status_code=429, detail="Another video is rendering. Try again when it finishes.",
+                            headers={"Retry-After": "15"})
+    await _render_lock.acquire()
 
 
 async def _read_voiceover(request: Request, plan) -> dict[int, bytes] | None:
@@ -1846,24 +1897,14 @@ async def download_recording_kit(
         plan = recording_kit.make_plan(package, project.script.content, first_shot, last_shot, format, cut=cut)
     except recording_kit.KitError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    if _recording_kit_lock.locked():
-        raise HTTPException(status_code=429, detail="Another recording kit is rendering. Try again when it finishes.")
-    await _recording_kit_lock.acquire()
+    await _acquire_render_slot()
     try:
         takes = await _read_voiceover(request, plan)
-        task = asyncio.create_task(asyncio.to_thread(recording_kit.render_zip, plan, language, takes))
     except BaseException:
-        _recording_kit_lock.release()
+        _render_lock.release()
         raise
-    # The encoder keeps running if this download is cancelled; hold the slot until it really stops.
-    def release_slot(finished):
-        _recording_kit_lock.release()
-        if not finished.cancelled():
-            finished.exception()
-
-    task.add_done_callback(release_slot)
     try:
-        result = await asyncio.shield(task)
+        result = await _run_render(recording_kit.render_zip, plan, language, takes)
     except recording_kit.KitError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except render.RenderUnavailable as exc:
@@ -1992,7 +2033,7 @@ async def synthesize_production_narration(
     )
 
 
-@router.get("/{project_id}/production-package/animatic")
+@router.post("/{project_id}/production-package/animatic")
 async def render_production_animatic(
     project_id: str,
     with_audio: bool = False,
@@ -2010,14 +2051,19 @@ async def render_production_animatic(
         )
     voice = voice or settings.GEMINI_TTS_VOICE or None
     package = production.build_production_package(project.script, voice=voice, assets=project.media_assets)
-    beat_audio = await _narrate_lines(project, package, voice) if with_audio else None
-    # ffmpeg runs for minutes on long scripts; keep the event loop free for other requests.
-    res = await asyncio.to_thread(_render_or_raise, package, beat_audio, project.language or "en")
+    await _acquire_render_slot()
+    try:
+        beat_audio = await _narrate_lines(project, package, voice) if with_audio else None
+    except BaseException:
+        _render_lock.release()
+        raise
+    # Keep the shared slot until FFmpeg exits, even if the client disconnects.
+    res = await _run_render(_render_or_raise, package, beat_audio, project.language or "en")
     disposition = "attachment" if download else "inline"
     return Response(
         content=res["video"],
         media_type="video/mp4",
-        headers={"Content-Disposition": f'{disposition}; filename="rough-cut-{project.working_slug}.mp4"'},
+        headers={"Content-Disposition": f'{disposition}; filename="rough-cut-{project.working_slug}.mp4"', "Cache-Control": "no-store"},
     )
 
 
@@ -2089,32 +2135,74 @@ async def list_media_assets(project_id: str, db: AsyncSession = Depends(get_db))
     return [_to_asset_response(a) for a in assets]
 
 
+IMAGE_MAX_BYTES = 10 * 1024 * 1024
+IMAGE_MAX_PIXELS = 20_000_000
+IMAGE_FORMATS = {"image/jpeg": "JPEG", "image/jpg": "JPEG", "image/png": "PNG", "image/webp": "WEBP"}
+
+
+def _checked_image(body: bytes, content_type: str) -> tuple[int, int]:
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(body)) as image:
+            width, height = image.size
+            if (image.format != IMAGE_FORMATS.get(content_type) or width * height > IMAGE_MAX_PIXELS
+                    or getattr(image, "is_animated", False)):
+                raise ValueError("Unsupported image format or dimensions.")
+            image.load()  # Don't persist corrupt or incomplete images.
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise HTTPException(status_code=422, detail="Choose a valid JPEG, PNG, or WebP still image up to 20 megapixels.") from exc
+    return width, height
+
+
 @router.post("/{project_id}/assets", response_model=MediaAssetResponse)
-async def upload_media_asset(
-    project_id: str,
-    shot_number: int = Form(...),
-    file: UploadFile = File(...),
-    caption: Optional[str] = Form(None),
-    source_credit: Optional[str] = Form(None),
-    db: AsyncSession = Depends(get_db),
-):
-    """Upload and stage a B-roll image for a specific shot number."""
-    project = await _get_project_or_404(db, project_id)
-    content_type = (file.content_type or "application/octet-stream").lower()
-    allowed_types = {"image/jpeg", "image/png", "image/webp", "image/jpg"}
-    if content_type not in allowed_types:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported file type '{content_type}'. Supported formats: JPEG, PNG, WebP.",
-        )
+async def upload_media_asset(project_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """Upload and stage a B-roll image without buffering an unbounded multipart request."""
+    await _get_project_or_404(db, project_id)
+    if request.headers.get("content-type", "").partition(";")[0].strip().lower() != "multipart/form-data":
+        raise HTTPException(status_code=422, detail="Choose an image and shot number.")
+    body_limit = IMAGE_MAX_BYTES + 64 * 1024
+    received = 0
 
-    body = await file.read()
-    if not body:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty.")
+    async def bounded_stream():
+        nonlocal received
+        stream = request.stream()
+        deadline = asyncio.get_running_loop().time() + 60
+        while True:
+            try:
+                chunk = await asyncio.wait_for(anext(stream), deadline - asyncio.get_running_loop().time())
+            except StopAsyncIteration:
+                return
+            except (asyncio.TimeoutError, ClientDisconnect) as exc:
+                raise MultiPartException("Image upload was interrupted.") from exc
+            received += len(chunk)
+            if received > body_limit:
+                raise MultiPartException("Image uploads must be 10 MB or smaller.")
+            yield chunk
 
-    return await _stage_asset(
-        db, project_id, shot_number, body, file.filename or "broll.png", content_type, caption, source_credit
-    )
+    try:
+        form = await MultiPartParser(request.headers, bounded_stream(), max_files=1, max_fields=3).parse()
+    except MultiPartException as exc:
+        raise HTTPException(status_code=413 if received > body_limit else 422, detail=exc.message) from exc
+    try:
+        allowed = {"file", "shot_number", "caption", "source_credit"}
+        if set(form) - allowed or any(len(form.getlist(key)) != 1 for key in form):
+            raise HTTPException(status_code=422, detail="Unexpected or repeated image form fields.")
+        file, shot = form.get("file"), form.get("shot_number")
+        if not isinstance(file, FormUpload) or not isinstance(shot, str) or not re.fullmatch(r"[1-9][0-9]{0,5}", shot):
+            raise HTTPException(status_code=422, detail="Choose an image and a positive shot number.")
+        content_type = (file.content_type or "").lower()
+        if content_type not in IMAGE_FORMATS:
+            raise HTTPException(status_code=400, detail="Unsupported file type. Supported formats: JPEG, PNG, WebP.")
+        body = await file.read(IMAGE_MAX_BYTES + 1)
+        if len(body) > IMAGE_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="Image uploads must be 10 MB or smaller.")
+        if not body:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+        return await _stage_asset(db, project_id, int(shot), body, (file.filename or "broll.png")[:150],
+                                  content_type, form.get("caption"), form.get("source_credit"))
+    finally:
+        await form.close()
 
 
 async def _stage_asset(
@@ -2128,14 +2216,9 @@ async def _stage_asset(
     source_credit: Optional[str],
 ) -> MediaAssetResponse:
     """Write an image to disk and attach it to a shot, replacing whatever was staged there."""
-    width, height = None, None
-    try:
-        from PIL import Image
-        import io
-        with Image.open(io.BytesIO(body)) as img:
-            width, height = img.size
-    except Exception:
-        pass
+    if len(body) > IMAGE_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="Image uploads must be 10 MB or smaller.")
+    width, height = await asyncio.to_thread(_checked_image, body, content_type)
 
     proj_dir = UPLOAD_DIR / project_id
     proj_dir.mkdir(parents=True, exist_ok=True)

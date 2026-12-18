@@ -132,8 +132,10 @@ async def seed_default_sources(db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/sources", response_model=SourceResponse, status_code=status.HTTP_201_CREATED)
-async def create_source(payload: SourceCreate, db: AsyncSession = Depends(get_db)):
-    """Add a new custom RSS/Atom intelligence source."""
+async def create_source(payload: SourceCreate, request: Request, db: AsyncSession = Depends(get_db)):
+    """Add a custom RSS/Atom source to the shared catalogue."""
+    if not auth.is_admin(auth.session_email(request)):
+        raise HTTPException(status_code=403, detail="Only admins can manage shared news feeds.")
     existing = await db.execute(select(Source).where(Source.id == payload.id))
     if existing.scalar_one_or_none():
         raise HTTPException(
@@ -166,8 +168,10 @@ async def create_source(payload: SourceCreate, db: AsyncSession = Depends(get_db
 
 
 @router.patch("/sources/{source_id}", response_model=SourceResponse)
-async def update_source(source_id: str, payload: SourceUpdate, db: AsyncSession = Depends(get_db)):
-    """Edit a source's details, or enable/pause it for future scans."""
+async def update_source(source_id: str, payload: SourceUpdate, request: Request, db: AsyncSession = Depends(get_db)):
+    """Edit a shared source's details, or enable/pause it for future scans."""
+    if not auth.is_admin(auth.session_email(request)):
+        raise HTTPException(status_code=403, detail="Only admins can manage shared news feeds.")
     src = await db.get(Source, source_id)
     if not src:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source not found.")

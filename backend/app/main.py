@@ -43,6 +43,9 @@ PUBLIC_PATHS = {"/api/health"} | {f"/api/auth/{name}" for name in ("login", "goo
 
 @app.middleware("http")
 async def require_login(request: Request, call_next):
+    needs_identity = request.url.path not in PUBLIC_PATHS or request.url.path in {"/api/auth/login", "/api/auth/me"}
+    if needs_identity:
+        request.state.studio_session_email = await auth.resolve_session_email(request)
     if request.url.path in PUBLIC_PATHS or auth.session_email(request):
         return await call_next(request)
     if request.method == "GET" and "text/html" in request.headers.get("accept", "") and not request.url.path.startswith("/api/"):

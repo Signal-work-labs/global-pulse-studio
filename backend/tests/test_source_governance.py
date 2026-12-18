@@ -39,7 +39,7 @@ def test_evaluate_source_governance_risk_low():
 
 
 @pytest.mark.asyncio
-async def test_source_governance_api_lifecycle(client: AsyncClient, db_session):
+async def test_source_governance_api_lifecycle(as_admin, client: AsyncClient, db_session):
     # 1. Create a state-controlled source
     res = await client.post(
         "/api/radar/sources",

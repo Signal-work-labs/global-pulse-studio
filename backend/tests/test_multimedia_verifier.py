@@ -77,7 +77,7 @@ def test_evaluate_heuristic_media_simulation_and_dates():
 @pytest.mark.asyncio
 async def test_verify_claim_media_api(client: AsyncClient, db_session: AsyncSession):
     # Setup test project and claim
-    proj = Project(id="proj_media_test", title="Border Escalation", working_slug="border-escalation")
+    proj = Project(id="proj_media_test", title="Border Escalation", working_slug="border-escalation", owner_email="editor@example.com")
     db_session.add(proj)
     await db_session.commit()
 

@@ -1,4 +1,4 @@
-"""Work is shared; only admins delete it (a creator may remove a project that never got a script)."""
+"""Project access for separate creators and explicitly shared workspaces."""
 import pytest
 from sqlalchemy import create_engine, inspect, text
 
@@ -14,39 +14,40 @@ def sign_in(client, monkeypatch):
     monkeypatch.setattr(settings, "AUTH_ALLOWED_EMAILS", ["editor@example.com", "mate@example.com", "boss@example.com"])
     monkeypatch.setattr(settings, "ADMIN_EMAILS", ["Boss@Example.com"])
 
-    def switch(email):
+    async def switch(email):
         client.cookies.clear()
-        client.cookies.set(auth.SESSION_COOKIE, auth.sign({"email": email}, 60))
+        client.cookies.set(auth.SESSION_COOKIE, await auth.issue_session(email, 60))
     return switch
 
 
 @pytest.mark.asyncio
-async def test_teammate_can_edit_but_not_delete(client, sign_in):
-    sign_in("editor@example.com")
+async def test_teammate_can_edit_but_not_delete(client, sign_in, monkeypatch):
+    monkeypatch.setattr(settings, "SHARED_PROJECTS", True)
+    await sign_in("editor@example.com")
     created = (await client.post("/api/projects", json={"title": "Hormuz", "owner_email": "mate@example.com"})).json()
     assert created["owner_email"] == "editor@example.com"  # never taken from the request body
     url = f"/api/projects/{created['id']}"
 
-    sign_in("mate@example.com")
+    await sign_in("mate@example.com")
     assert [p["id"] for p in (await client.get("/api/projects")).json()] == [created["id"]]
     edited = (await client.patch(url, json={"title": "Edited", "owner_email": "mate@example.com"})).json()
     assert (edited["title"], edited["owner_email"]) == ("Edited", "editor@example.com")
     assert (await client.delete(url)).status_code == 403
     assert (await client.get(url)).status_code == 200
 
-    sign_in("editor@example.com")
+    await sign_in("editor@example.com")
     assert (await client.delete(url)).status_code == 204  # creator, no script yet: a failed setup can be rolled back
 
 
 @pytest.mark.asyncio
 async def test_admin_deletes_any_project_including_ownerless(client, db_session, sign_in):
-    sign_in("editor@example.com")
+    await sign_in("editor@example.com")
     owned = (await client.post("/api/projects", json={"title": "Owned"})).json()["id"]
     db_session.add(Project(id="old", title="Old", working_slug="old"))
     await db_session.commit()
-    assert (await client.delete("/api/projects/old")).status_code == 403
+    assert (await client.delete("/api/projects/old")).status_code == 404
 
-    sign_in("boss@example.com")
+    await sign_in("boss@example.com")
     assert (await client.get("/api/auth/me")).json()["is_admin"] is True
     for pid in (owned, "old"):
         assert (await client.delete(f"/api/projects/{pid}")).status_code == 204
@@ -70,7 +71,7 @@ async def test_only_admins_delete_scripted_projects_facts_images_and_feeds(clien
     from app.models.project import Claim, MediaAsset, Script
     from app.models.source import Source
 
-    sign_in("editor@example.com")
+    await sign_in("editor@example.com")
     pid = (await client.post("/api/projects", json={"title": "Scripted"})).json()["id"]
     db_session.add_all([
         Script(id="s1", project_id=pid, model="test"),
@@ -84,6 +85,22 @@ async def test_only_admins_delete_scripted_projects_facts_images_and_feeds(clien
         res = await client.delete(url)
         assert res.status_code == 403, url
         assert "admin" in res.json()["detail"]
-    sign_in("boss@example.com")
+    await sign_in("boss@example.com")
     for url in urls:
         assert (await client.delete(url)).status_code == 204, url
+
+@pytest.mark.asyncio
+async def test_private_projects_are_inaccessible_to_another_allowed_account(client, sign_in, monkeypatch):
+    monkeypatch.setattr(settings, "SHARED_PROJECTS", False)
+    await sign_in("editor@example.com")
+    project = (await client.post("/api/projects", json={"title": "Private draft"})).json()
+    url = f"/api/projects/{project['id']}"
+    assert (await client.get(url)).status_code == 200
+    await sign_in("mate@example.com")
+    assert (await client.get("/api/projects")).json() == []
+    assert (await client.get("/api/projects/overview")).json() == []
+    for suffix in ("", "/script", "/claims", "/assets", "/export"):
+        assert (await client.get(url + suffix)).status_code == 404
+    assert (await client.patch(url, json={"title": "Not allowed"})).status_code == 404
+    await sign_in("boss@example.com")
+    assert (await client.get(url)).status_code == 200

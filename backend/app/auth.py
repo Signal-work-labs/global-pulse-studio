@@ -2,9 +2,8 @@
 
 The id_token comes straight from Google's token endpoint over TLS, so per OIDC Core 3.1.3.7 its claims are
 trusted without a signature check; iss, aud, exp, nonce and email_verified are still validated. Session and
-login-state cookies are HMAC-signed JSON, so there is no server-side session store.
-shortcut: sign-out only clears the cookie; a copied session cookie stays valid until it expires. Add a
-server-side session table if revocation is ever needed.
+login-state cookies are separate: session cookies use opaque tokens backed by revocable database rows,
+while login state remains HMAC-signed.
 """
 from __future__ import annotations
 
@@ -23,7 +22,11 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from sqlalchemy import delete
+from sqlalchemy.orm import Mapped, mapped_column
+
 from app.config import settings
+from app.database import Base, AsyncSessionLocal
 
 log = logging.getLogger(__name__)
 
@@ -102,12 +105,45 @@ def require_admin(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Only an admin can delete this. Ask an admin listed in GPS_ADMIN_EMAILS.")
 
 
-def session_email(request: Request) -> Optional[str]:
-    if not configured():  # an empty SESSION_SECRET would make cookies forgeable
+class BrowserSession(Base):
+    __tablename__ = "browser_sessions"
+
+    token_hash: Mapped[str] = mapped_column(primary_key=True)
+    email: Mapped[str]
+    expires_at: Mapped[float] = mapped_column(index=True)
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+async def issue_session(email: str, seconds: int) -> str:
+    token = secrets.token_urlsafe(32)
+    now = time.time()
+    async with AsyncSessionLocal() as db:
+        await db.execute(delete(BrowserSession).where(BrowserSession.expires_at <= now))
+        db.add(BrowserSession(token_hash=_token_hash(token), email=email, expires_at=now + seconds))
+        await db.commit()
+    return token
+
+
+def _request_token(request: Request) -> Optional[str]:
+    token = request.cookies.get(SESSION_COOKIE)
+    return token if token and len(token) == 43 and token.isascii() else None
+
+
+async def resolve_session_email(request: Request) -> Optional[str]:
+    # Never accept pre-upgrade signed cookies or sessions absent from the store.
+    token = _request_token(request)
+    if not configured() or token is None:
         return None
-    data = unsign(request.cookies.get(SESSION_COOKIE))
-    email = data.get("email") if data else None
-    return email if email and _allowed(email) else None
+    async with AsyncSessionLocal() as db:
+        row = await db.get(BrowserSession, _token_hash(token))
+        return row.email if row and row.expires_at > time.time() and _allowed(row.email) else None
+
+
+def session_email(request: Request) -> Optional[str]:
+    return getattr(request.state, "studio_session_email", None)
 
 
 def _cookie_args(max_age: int) -> Dict[str, Any]:
@@ -181,7 +217,7 @@ async def callback(request: Request, code: str = "", state: str = "", error: str
 
     seconds = int(settings.SESSION_HOURS * 3600)
     response = RedirectResponse("/", status_code=302)
-    response.set_cookie(SESSION_COOKIE, sign({"email": email}, seconds), **_cookie_args(seconds))
+    response.set_cookie(SESSION_COOKIE, await issue_session(email, seconds), **_cookie_args(seconds))
     response.delete_cookie(STATE_COOKIE, path="/")
     return response
 
@@ -233,7 +269,12 @@ async def me(request: Request):
 
 
 @router.get("/logout")
-async def logout():
+async def logout(request: Request):
+    token = _request_token(request)
+    if token is not None:
+        async with AsyncSessionLocal() as db:
+            await db.execute(delete(BrowserSession).where(BrowserSession.token_hash == _token_hash(token)))
+            await db.commit()
     response = RedirectResponse("/api/auth/login", status_code=302)
     response.delete_cookie(SESSION_COOKIE, path="/")
     return response

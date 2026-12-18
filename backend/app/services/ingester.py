@@ -2,8 +2,6 @@
 import re
 import asyncio
 import hashlib
-import ipaddress
-import socket
 import uuid
 import logging
 from datetime import datetime, timezone
@@ -18,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models.source import Source, Article
 from app.schemas.source import ScanSummary
+from app.services.public_http import public_client
 from app.services.scorer import extract_entities_and_chokepoints
 
 logger = logging.getLogger(__name__)
@@ -121,23 +120,6 @@ def parse_published_date(entry: Dict[str, Any]) -> datetime:
     return datetime.now(timezone.utc)
 
 
-async def block_private_hosts(request: httpx.Request) -> None:
-    """httpx request hook (runs on every redirect hop): refuse feeds pointing at internal addresses.
-
-    shortcut: resolves DNS separately from httpx, so a DNS-rebinding host could still slip through;
-    upgrade to a pinned-IP transport if the API is ever exposed to untrusted users.
-    """
-    host = request.url.host
-    try:
-        infos = await asyncio.get_running_loop().getaddrinfo(host, None)
-    except socket.gaierror as exc:
-        raise httpx.ConnectError(f"Cannot resolve host {host}", request=request) from exc
-    for info in infos:
-        addr = ipaddress.ip_address(info[4][0])
-        if not addr.is_global:
-            raise httpx.ConnectError(f"Refusing to fetch non-public address for host {host}", request=request)
-
-
 class IngestionEngine:
     """Asynchronous engine for fetching and sanitizing geopolitical feeds."""
 
@@ -146,14 +128,21 @@ class IngestionEngine:
 
     async def fetch_feed_content(self, client: httpx.AsyncClient, feed_url: str) -> str:
         """Fetch raw XML with timeouts and agent identification."""
-        response = await client.get(
-            feed_url,
+        async with client.stream(
+            "GET", feed_url,
             timeout=settings.REQUEST_TIMEOUT_SECONDS,
-            headers={"User-Agent": settings.USER_AGENT},
+            headers={"User-Agent": settings.USER_AGENT, "Accept-Encoding": "identity"},
             follow_redirects=True,
-        )
-        response.raise_for_status()
-        return response.text
+        ) as response:
+            response.raise_for_status()
+            if response.headers.get("content-encoding", "").lower() not in {"", "identity"}:
+                raise ValueError("Compressed feed response is not supported")
+            body = bytearray()
+            async for chunk in response.aiter_raw():
+                if len(body) + len(chunk) > 5_000_000:
+                    raise ValueError("Feed response exceeds the maximum size")
+                body.extend(chunk)
+            return bytes(body).decode(response.encoding or "utf-8", errors="replace")
 
     async def ingest_source(
         self,
@@ -263,7 +252,7 @@ class IngestionEngine:
         errors: List[Dict[str, str]] = []
         seen_hashes: Set[str] = set()
 
-        async with httpx.AsyncClient(event_hooks={"request": [block_private_hosts]}) as client:
+        async with public_client() as client:
             # Download in parallel (network-bound); process sequentially since one AsyncSession can't be shared.
             limit = asyncio.Semaphore(settings.MAX_CONCURRENT_FEEDS)
 

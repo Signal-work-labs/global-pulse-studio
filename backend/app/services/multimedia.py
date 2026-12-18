@@ -75,7 +75,7 @@ async def verify_media_provenance(
                 should_close = True
 
             try:
-                vision_url = f"https://vision.googleapis.com/v1/images:annotate?key={api_key}"
+                vision_url = "https://vision.googleapis.com/v1/images:annotate"
                 payload = {
                     "requests": [
                         {
@@ -84,7 +84,7 @@ async def verify_media_provenance(
                         }
                     ]
                 }
-                resp = await client.post(vision_url, json=payload)
+                resp = await client.post(vision_url, json=payload, headers={"x-goog-api-key": api_key})
                 if resp.status_code == 200:
                     data = resp.json()
                     annotations = data.get("responses", [{}])[0].get("webDetection", {})
@@ -93,7 +93,7 @@ async def verify_media_provenance(
                 if should_close and client:
                     await client.aclose()
         except Exception as exc:
-            logger.warning("Cloud Vision API call failed: %s, falling back to heuristic evaluation", exc)
+            logger.warning("Cloud Vision API call failed: %s, falling back to heuristic evaluation", type(exc).__name__)
 
     # 2. Local heuristic / pattern analysis fallback
     return evaluate_heuristic_media(media_url, target_year)

@@ -54,7 +54,7 @@ def _good_claims(expected_nonce: str, **overrides):
 async def test_locked_when_any_setting_is_missing(client: AsyncClient, monkeypatch, name):
     monkeypatch.setattr(settings, name, [] if name == "AUTH_ALLOWED_EMAILS" else "")
     auth.check_config()
-    client.cookies.set(auth.SESSION_COOKIE, auth.sign({"email": "editor@example.com"}, 60))
+    client.cookies.set(auth.SESSION_COOKIE, await auth.issue_session("editor@example.com", 60))
     assert (await client.get("/api/projects")).status_code == 401
     page = await client.get("/api/auth/login")
     assert page.status_code == 503 and "not configured" in page.text
@@ -118,7 +118,14 @@ async def test_full_sign_in_then_sign_out(client: AsyncClient, google):
     assert (await client.get("/api/projects")).status_code == 200
     assert (await client.get("/api/auth/me")).json() == {"email": "editor@example.com", "is_admin": False}
 
+    original_cookie = client.cookies.get(auth.SESSION_COOKIE)
+    assert original_cookie
     await client.get("/api/auth/logout")
+    assert (await client.get("/api/projects")).status_code == 401
+    client.cookies.set(auth.SESSION_COOKIE, original_cookie)
+    assert (await client.get("/api/projects")).status_code == 401
+
+    client.cookies.set(auth.SESSION_COOKIE, auth.sign({"email": "editor@example.com"}, 60))
     assert (await client.get("/api/projects")).status_code == 401
 
 
@@ -152,22 +159,20 @@ async def test_callback_rejects_wrong_or_missing_state(client: AsyncClient, goog
 
 @pytest.mark.asyncio
 async def test_tampered_or_expired_session_is_refused(client: AsyncClient, google):
-    good = auth.sign({"email": "editor@example.com"}, 60)
+    good = await auth.issue_session("editor@example.com", 60)
     client.cookies.set(auth.SESSION_COOKIE, good)
     assert (await client.get("/api/projects")).status_code == 200
 
-    body, mac = good.rsplit(".", 1)
-    forged_body = base64.urlsafe_b64encode(json.dumps({"email": "x@y.z", "exp": time.time() + 60}).encode()).rstrip(b"=").decode()
-    client.cookies.set(auth.SESSION_COOKIE, f"{forged_body}.{mac}")
+    client.cookies.set(auth.SESSION_COOKIE, good[:-1] + ("a" if good[-1] != "a" else "b"))
     assert (await client.get("/api/projects")).status_code == 401
 
-    client.cookies.set(auth.SESSION_COOKIE, auth.sign({"email": "editor@example.com"}, -1))
+    client.cookies.set(auth.SESSION_COOKIE, await auth.issue_session("editor@example.com", -1))
     assert (await client.get("/api/projects")).status_code == 401
 
 
 @pytest.mark.asyncio
 async def test_removing_email_from_allowlist_ends_session(client: AsyncClient, google, monkeypatch):
-    client.cookies.set(auth.SESSION_COOKIE, auth.sign({"email": "editor@example.com"}, 60))
+    client.cookies.set(auth.SESSION_COOKIE, await auth.issue_session("editor@example.com", 60))
     assert (await client.get("/api/projects")).status_code == 200
     monkeypatch.setattr(settings, "AUTH_ALLOWED_EMAILS", ["other@example.com"])
     assert (await client.get("/api/projects")).status_code == 401

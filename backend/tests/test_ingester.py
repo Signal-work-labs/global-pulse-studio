@@ -110,9 +110,9 @@ async def test_ingest_skips_non_http_links(db_session: AsyncSession):
 async def test_fetch_refuses_internal_addresses(url):
     """Feeds must not be usable to reach loopback, link-local (cloud metadata) or private hosts."""
     import httpx
-    from app.services.ingester import block_private_hosts
+    from app.services.public_http import public_client
 
-    async with httpx.AsyncClient(event_hooks={"request": [block_private_hosts]}) as client:
+    async with public_client() as client:
         with pytest.raises(httpx.ConnectError, match="non-public"):
             await client.get(url)
 

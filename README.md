@@ -61,7 +61,7 @@ Global Pulse Studio transforms noisy international reporting into structured doc
 
 ### 1. Install Dependencies
 
-**Backend (Python 3.10+)**:
+**Backend (Python 3.11.5+)**:
 ```bash
 cd backend
 pip install -r requirements.txt
@@ -243,3 +243,10 @@ global_pulse_studio/
 └── frontend/
     └── index.html                # Modern Tailwind dark-mode research studio dashboard
 ```
+
+### Security rollout notes
+
+- A new deployment of the server-side session store signs out existing browser sessions once. Use HTTPS in production and set a strong random `GPS_SESSION_SECRET`.
+- Projects are private to their creator and admins by default. Before deploying to an existing workspace, verify `GPS_ADMIN_EMAILS` includes an allowed operator who can review older, ownerless projects. Use `GPS_SHARED_PROJECTS=true` only if everyone on the sign-in allowlist should see and edit all projects. The cross-project claim cache is disabled in private mode.
+- Block network access from the web process to internal ranges and cloud metadata. Apply request-size, rate and timeout limits at the reverse proxy as well. The video render slot is per process; deploy one rendering worker or enforce a shared queue limit.
+- Serve the built frontend in production, not the Vite development server.
