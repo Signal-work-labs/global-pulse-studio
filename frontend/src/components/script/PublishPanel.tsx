@@ -4,6 +4,7 @@ import { NarrationScript, Project } from '../../types';
 import { cleanHashtags, destinations, Platform, postCopy, suggestedTags, videoFormat, videoIssue } from '../../publish';
 import { Alert, saveBlob } from '../ui';
 import { ThumbnailEditor } from './ThumbnailEditor';
+import { currentThumbnail, youtubeAssets, type ApprovedThumbnail } from '../../publishPackage';
 
 const steps = ['Final video', 'Post details', 'Review'];
 const headings = ['Preview your final cut', 'Write your post', 'Check before publishing'];
@@ -34,7 +35,18 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
   const name = script?.content.title || project.title;
   const [step, setStep] = useState(0);
   const [file, setFile] = useState<File>();
-  const [url, setUrl] = useState('');
+  const [videoVersion, setVideoVersion] = useState(0);
+  const [thumbnail, setThumbnail] = useState<ApprovedThumbnail>();
+  const [thumbnailUrl, setThumbnailUrl] = useState('');
+  const [packaging, setPackaging] = useState(false);
+  const thumbnailRef = useRef<ApprovedThumbnail>();
+  const updateThumbnail = (approval?: ApprovedThumbnail) => {
+    thumbnailRef.current = approval;
+    setThumbnail(approval);
+  };
+  const approvedThumbnail = currentThumbnail(thumbnail, file);
+  const [videoResource, setVideoResource] = useState<{file: File; url: string}>();
+  const url = videoResource?.file === file ? videoResource?.url : undefined;
   const [meta, setMeta] = useState<{ width: number; height: number; duration: number } | null>(null);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
@@ -67,20 +79,30 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
   const ready = !!file && !problem && !error && copyOk && checks.every(Boolean);
   const next = (to: number) => { setStatus(''); setStep(to); };
   useEffect(() => {
-    if (!file) { setUrl(''); return; }
+    if (!file) { setVideoResource(undefined); return; }
     const link = URL.createObjectURL(file);
-    setUrl(link);
+    setVideoResource({file, url:link});
     return () => URL.revokeObjectURL(link);
   }, [file]);
+  useEffect(() => {
+    if (!approvedThumbnail) { setThumbnailUrl(''); return; }
+    const preview = URL.createObjectURL(approvedThumbnail.jpeg);
+    setThumbnailUrl(preview);
+    return () => URL.revokeObjectURL(preview);
+  }, [approvedThumbnail]);
   useEffect(() => { if (open) heading.current?.focus({ preventScroll: true }); }, [step, open]);
   useEffect(() => {
     if (imported) {
+      updateThumbnail();
+      setVideoVersion(v => v + 1);
       setFile(imported);
       setMeta(null);
       setChecks([false, false, false]);
       setError('');
       setStep(0);
     } else if (previousImport.current && file === previousImport.current) {
+      updateThumbnail();
+      setVideoVersion(v => v + 1);
       setFile(undefined); setMeta(null); setChecks([false, false, false]); setError(''); setStep(0);
     }
     previousImport.current = imported;
@@ -132,6 +154,8 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
     catch { setStatus('Clipboard unavailable. Select the text or download the post notes.'); }
   };
   const pick = (f?: File) => {
+    updateThumbnail();
+    setVideoVersion(v => v + 1);
     setMeta(null);
     reset();
     if (f && (!/\.mp4$/i.test(f.name) || !f.size)) {
@@ -142,12 +166,24 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
       setError('');
     }
   };
-  const download = () => saveBlob(new Blob(
-    [`${destinations[platform].label}\nVideo: ${file?.name}\n` +
-      (isYoutube ? `Title: ${current.title.trim()}\nYouTube tags: ${tags.map(t => t.slice(1)).join(', ')}\n` : '') +
-      '\n' + text + '\n'], { type: 'text/plain;charset=utf-8' }),
-    `post-${platform}.txt`,
-  );
+  const notes = () => `${destinations[platform].label}\nVideo: ${file?.name}\n` +
+    (isYoutube ? `Title: ${current.title.trim()}\nYouTube tags: ${tags.map(t => t.slice(1)).join(', ')}\n` : '') + '\n' + text + '\n';
+  const download = () => saveBlob(new Blob([notes()], { type: 'text/plain;charset=utf-8' }), `post-${platform}.txt`);
+  const downloadAssets = async () => {
+    if (platform !== 'youtube-long' || !approvedThumbnail || !ready || packaging) return;
+    setPackaging(true);
+    try {
+      const content = notes() + '\nThumbnail file: thumbnail.jpg (1280 × 720 JPG)\n' +
+        `Thumbnail source: ${approvedThumbnail.source}\nCredit: ${approvedThumbnail.credit || 'None entered'}\n` +
+        'The editor confirmed usage rights. This ZIP does not contain the MP4 and does not publish or upload anything.\n';
+      const bundle = await youtubeAssets(content, approvedThumbnail.jpeg);
+      if (thumbnailRef.current !== approvedThumbnail) return;
+      saveBlob(bundle, 'youtube-publishing-assets.zip');
+      setStatus('Publishing assets downloaded. Keep the finished MP4 separate.');
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : 'Could not download publishing assets.');
+    } finally { setPackaging(false); }
+  };
 
   if (open && script && !draftReady && !localOnly) return <section className="space-y-3" aria-label="Saved post drafts">
     <h2>Prepare post</h2>
@@ -192,7 +228,9 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
             {problem && <p className="text-sm text-warn">{problem}</p>}
           </div>}
           {!file && <button type="button" className="btn-text min-h-[44px]" onClick={onExport}>Need a video? Open export tools</button>}
-          <ThumbnailEditor title={name} video={video} />
+          <ThumbnailEditor key={videoVersion} title={name} video={video} finalFile={file}
+            canApprove={Boolean(file && meta && widescreen && !videoIssue(meta, 'youtube-long') && !error)}
+            onApproval={updateThumbnail} />
         </section>
         {step === 1 && <section className="space-y-3">
           <fieldset className="flex flex-wrap gap-3">
@@ -253,6 +291,16 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
             <button className="btn-text" onClick={() => copy(text, 'Post text')}>Copy post text</button>
             <button className="btn-text" onClick={download}>Download post notes</button>
           </div>
+          {platform === 'youtube-long' && <section className="space-y-2 rounded border border-line p-3" aria-label="YouTube publishing assets">
+            <h3>YouTube publishing assets</h3>
+            <p className="meta">Download the approved thumbnail and post notes together. The finished MP4 is separate. Nothing is uploaded.</p>
+            {approvedThumbnail && thumbnailUrl ? <>
+              <img src={thumbnailUrl} alt="Approved YouTube thumbnail" className="h-auto w-full max-w-xs rounded" />
+              <p className="meta break-words">Source: {approvedThumbnail.source}{approvedThumbnail.credit && <> · Credit: {approvedThumbnail.credit}</>}</p>
+              <button type="button" className="btn min-h-[44px]" disabled={!ready || packaging}
+                onClick={() => void downloadAssets()}>{packaging ? 'Preparing ZIP…' : 'Download thumbnail + post notes (.zip)'}</button>
+            </> : <p className="meta">Optional: <button type="button" className="btn-text min-h-[44px]" onClick={() => next(0)}>return to Final video</button> to approve a thumbnail for this MP4.</p>}
+          </section>}
           <fieldset className="space-y-2 border-t border-line pt-3">
             <legend className="label">Before you post</legend>
             {reviewItems.map((label, i) => <label className="flex items-start gap-2 text-sm" key={label}>
