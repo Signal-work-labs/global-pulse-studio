@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import auth
 from app.config import settings
 from app.database import get_db
-from app.models.project import ResearchLead
+from app.models.project import Project, ResearchLead
 from app.routers.edit_sessions import CACHE_HEADERS, problem
 
 ROOT = "/api/research-inbox/rbi"
@@ -245,3 +245,33 @@ async def review(ident: str, value: Review, request: Request, db: AsyncSession =
     row.reviewed_at = (row.reviewed_at or datetime.now(timezone.utc)) if value.reviewed else None
     await db.commit()
     return response(lead_data(row))
+
+@router.post("/{ident}/draft")
+async def open_draft(ident: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """Start or reopen the owner's private concept, without reviewing the lead."""
+    owner = browser_owner(request)
+    lead = await db.scalar(select(ResearchLead).where(ResearchLead.id == ident, ResearchLead.owner_email == owner))
+    if lead is None:
+        raise problem(404, "Research lead not found.")
+    project_id = "lead-" + lead.id[:59]
+    existing = await db.get(Project, project_id)
+    if existing is None:
+        try:
+            async with db.begin_nested():
+                project = Project(
+                    id=project_id, title=lead.title[:256], working_slug=project_id,
+                    status="concept", owner_email=owner,
+                    lead_provenance={key: value for key, value in lead_data(lead).items()
+                                     if key in {"title", "url", "source", "publisher_date", "published_at"}},
+                )
+                db.add(project)
+                await db.flush()
+            await db.commit()
+            return response({"project_id": project_id}, 201)
+        except IntegrityError:
+            existing = await db.get(Project, project_id)
+            if existing is None:
+                raise
+    if existing.owner_email != owner:
+        raise problem(404, "Research draft not found.")
+    return response({"project_id": existing.id})

@@ -34,6 +34,8 @@ class Project(Base):
     # Reports added by hand on top of the event's own: [{url, title, outlet, published_at, text, added_by}]
     extra_sources: Mapped[Optional[list]] = mapped_column(JSON, default=list, nullable=True)  # None on rows from before the column
 
+    lead_provenance: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 

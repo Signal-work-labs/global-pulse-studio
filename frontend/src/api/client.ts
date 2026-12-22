@@ -100,6 +100,11 @@ export const api = {
   async listIndiaResearchLeads(status: 'new' | 'reviewed', source: ResearchSource = 'all', signal?: AbortSignal): Promise<{items: IndiaResearchLead[]; limit: number}> {
     return handleResponse(await fetch(`${API_BASE}/research-inbox/rbi?status=${status}&source=${source}`, { cache: 'no-store', signal }));
   },
+  async openIndiaResearchDraft(id: string): Promise<{project_id: string}> {
+    return handleResponse(await fetch(`${API_BASE}/research-inbox/rbi/${encodeURIComponent(id)}/draft`, {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: "{}",
+    }));
+  },
   async reviewIndiaResearchLead(id: string, reviewed: boolean): Promise<void> {
     const res = await fetch(`${API_BASE}/research-inbox/rbi/${encodeURIComponent(id)}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reviewed }),

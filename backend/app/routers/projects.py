@@ -18,7 +18,7 @@ from fastapi.responses import PlainTextResponse, Response, FileResponse
 from starlette.datastructures import UploadFile as FormUpload
 from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.requests import ClientDisconnect
-from sqlalchemy import select, delete, func, update
+from sqlalchemy import select, delete, func, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
@@ -76,7 +76,7 @@ def _private_project_scope(request: Request):
         if not email:
             raise HTTPException(status_code=401, detail="Sign in required.")
         return Project.owner_email == email
-    return None
+    return or_(~Project.id.startswith("lead-"), Project.owner_email == email)
 
 
 async def _check_project_access(request: Request, db: AsyncSession = Depends(get_db)):
@@ -320,7 +320,7 @@ async def update_claim(project_id: str, claim_id: str, payload: ClaimUpdate, req
         claim.status = payload.status
         claim.status_changed_at = datetime.now(timezone.utc)
         claim.status_changed_by = auth.session_email(request)
-        if settings.SHARED_PROJECTS and claim.status in {"confirmed", "disputed", "false"}:
+        if settings.SHARED_PROJECTS and not project_id.startswith("lead-") and claim.status in {"confirmed", "disputed", "false"}:
             c_hash = hashlib.sha256(verifier._normalize(claim.text).encode("utf-8")).hexdigest()
             cached = await db.get(VerifiedClaimCache, c_hash)
             if not cached:
@@ -651,7 +651,7 @@ async def crosscheck_claim_cluster(project_id: str, claim_id: str, db: AsyncSess
         claim.status = "confirmed"
         claim.status_changed_at = datetime.now(timezone.utc)
         claim.status_changed_by = None
-        if settings.SHARED_PROJECTS:
+        if settings.SHARED_PROJECTS and not project_id.startswith("lead-"):
             c_hash = hashlib.sha256(verifier._normalize(claim.text).encode("utf-8")).hexdigest()
             cached = await db.get(VerifiedClaimCache, c_hash)
             if not cached:

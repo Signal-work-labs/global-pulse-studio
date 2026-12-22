@@ -250,6 +250,7 @@ export interface Project {
   language?: 'en' | 'hi' | string; // script, narration and video language
   created_at: string;
   updated_at: string;
+  lead_provenance?: {title: string; url: string; source: string; publisher_date: string | null; published_at: string | null} | null;
   dossier?: Dossier | null;
   script_outline?: ScriptOutline | null;
 }
