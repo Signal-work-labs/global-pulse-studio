@@ -125,7 +125,9 @@ def shortlist(rows, today):
 
 
 def main():
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--inbox", action="store_true", help="Print the public inbox JSON body only; never send it.")
+    args = cli.parse_args()
     sources, rows, context = {}, [], None
     for url, parser in [(SEBI,sebi_leads),(ISRO,isro_leads),(PRS,prs_context)]:
         try:
@@ -138,8 +140,18 @@ def main():
         except (subprocess.SubprocessError, ValueError, ET.ParseError) as exc:
             sources[url] = {"status":"unavailable","error":type(exc).__name__}
     today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+    picks = shortlist(rows,today)
+    if args.inbox:
+        leads = []
+        for row in picks:
+            source = "isro-update" if row["source"] == "ISRO" else (
+                "sebi-circular" if "/legal/circulars/" in row["url"] else "sebi-press-release")
+            leads.append({"title":row["headline"],"url":row["url"],"source":source,
+                          "publisher_date":row["publisher_date"]})
+        print(json.dumps({"leads": leads}, ensure_ascii=False))
+        return
     print(json.dumps({"checked_on_ist":today.isoformat(),"scope":ISSUER,"sources":sources,
-                      "story_leads":shortlist(rows,today),"policy_context":context},ensure_ascii=False,indent=2))
+                      "story_leads":picks,"policy_context":context},ensure_ascii=False,indent=2))
 
 if __name__ == "__main__":
     main()

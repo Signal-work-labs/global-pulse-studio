@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowUpRight, RotateCcw } from 'lucide-react';
-import { api, RbiResearchLead } from '../../api/client';
+import { api, IndiaResearchLead, ResearchSource } from '../../api/client';
+import { officialResearchLink, researchSourceLabel } from '../../researchSources';
 import { ApiError } from '../../errors';
 import { Alert } from '../ui';
 
 const PREVIEW = 5;
 
-function dateLabel(value: RbiResearchLead): string {
+function dateLabel(value: IndiaResearchLead): string {
   if (value.publisher_date?.trim()) return value.publisher_date.trim();
   if (value.published_at) {
     const date = new Date(value.published_at);
@@ -15,18 +16,10 @@ function dateLabel(value: RbiResearchLead): string {
   return 'Publisher date unavailable';
 }
 
-/** Defense in depth: only navigate to HTTPS RBI pages even if an unexpected response arrives. */
-function officialLink(value: string): string | undefined {
-  try {
-    const url = new URL(value);
-    if (url.protocol === 'https:' && ['rbi.org.in', 'www.rbi.org.in'].includes(url.hostname) && !url.username && !url.password && !url.port) return url.href;
-  } catch { /* malformed URL */ }
-  return undefined;
-}
-
-export const RbiResearchInbox: React.FC = () => {
+export const IndiaResearchInbox: React.FC = () => {
   const [status, setStatus] = useState<'new' | 'reviewed'>('new');
-  const [items, setItems] = useState<RbiResearchLead[]>([]);
+  const [source, setSource] = useState<ResearchSource>('all');
+  const [items, setItems] = useState<IndiaResearchLead[]>([]);
   const [visible, setVisible] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -41,7 +34,7 @@ export const RbiResearchInbox: React.FC = () => {
     const controller = new AbortController();
     setLoading(true);
     setError('');
-    api.listRbiResearchLeads(status, controller.signal).then(result => {
+    api.listIndiaResearchLeads(status, source, controller.signal).then(result => {
       if (!live) return;
       setItems(result.items);
       setLimit(result.limit);
@@ -56,18 +49,18 @@ export const RbiResearchInbox: React.FC = () => {
       } else {
         setVisible(true);
         setItems([]);
-        setError('Could not load RBI research leads. Try again.');
+        setError('Could not load India research leads. Try again.');
       }
     });
     return () => { live = false; controller.abort(); };
-  }, [status, revision]);
+  }, [status, source, revision]);
 
-  const toggleReviewed = async (lead: RbiResearchLead) => {
+  const toggleReviewed = async (lead: IndiaResearchLead) => {
     setWorking(lead.id);
     setError('');
     setNotice('');
     try {
-      await api.reviewRbiResearchLead(lead.id, status === 'new');
+      await api.reviewIndiaResearchLead(lead.id, status === 'new');
       setItems(current => current.filter(item => item.id !== lead.id));
       setNotice(status === 'new' ? 'Lead marked reviewed.' : 'Lead returned to New.');
       // Refresh so another item may enter the bounded list.
@@ -80,15 +73,15 @@ export const RbiResearchInbox: React.FC = () => {
 
   if (!visible) return null;
   return (
-    <section className="panel space-y-3" aria-labelledby="rbi-inbox-heading" aria-busy={loading}>
+    <section className="panel space-y-3" aria-labelledby="india-inbox-heading" aria-busy={loading}>
       <header className="flex flex-wrap gap-3 items-start justify-between">
         <div className="min-w-0">
-          <h2 id="rbi-inbox-heading" className="font-semibold">RBI research inbox</h2>
-          <p className="meta mt-1">Public leads from the scheduled RBI feeds. Review the original material before shaping a story; these leads are not verified claims.</p>
+          <h2 id="india-inbox-heading" className="font-semibold">India research inbox</h2>
+          <p className="meta mt-1">Public leads from official RBI, SEBI and ISRO sources. Review the original material before shaping a story; these leads are not verified claims.</p>
         </div>
         <button className="btn-text" onClick={() => setRevision(v => v + 1)} disabled={loading || !!working}><RotateCcw className="w-4 h-4" aria-hidden="true" /> Refresh</button>
       </header>
-      <div role="group" aria-label="RBI lead status" className="flex flex-wrap gap-2">
+      <div role="group" aria-label="Research lead status" className="flex flex-wrap gap-2">
         {(['new', 'reviewed'] as const).map(value => (
           <button className={`btn ${status === value ? 'btn-primary' : ''}`} aria-pressed={status === value} key={value}
             disabled={!!working} onClick={() => { setStatus(value); setAll(false); setNotice(''); }}>
@@ -96,18 +89,28 @@ export const RbiResearchInbox: React.FC = () => {
           </button>
         ))}
       </div>
+      <label className="flex flex-wrap gap-2 items-center text-sm">
+        <span className="label">Publisher</span>
+        <select className="field w-full sm:max-w-xs" value={source} disabled={!!working}
+          onChange={event => { setSource(event.target.value as ResearchSource); setAll(false); setNotice(''); }}>
+          <option value="all">All publishers</option>
+          <option value="rbi">RBI</option>
+          <option value="sebi">SEBI</option>
+          <option value="isro">ISRO</option>
+        </select>
+      </label>
       {notice && <p role="status" className="meta">{notice}</p>}
       {error && <Alert>{error}</Alert>}
-      {loading ? <p role="status" className="meta">Loading RBI leads…</p> :
+      {loading ? <p role="status" className="meta">Loading research leads…</p> :
         items.length === 0 ? (!error && <p className="meta">{status === 'new' ? 'No new leads.' : 'No reviewed leads yet.'}</p>) : (
           <>
             <ul className="divide-y divide-line border-y border-line">
               {items.slice(0, all ? items.length : PREVIEW).map(lead => {
-                const url = officialLink(lead.url);
+                const url = officialResearchLink(lead.source, lead.url);
                 return (
                   <li key={lead.id} className="py-3 flex flex-wrap sm:flex-nowrap gap-2 sm:gap-4 justify-between items-start">
                     <div className="min-w-0 space-y-1">
-                      <p className="meta">{lead.source === 'press-release' ? 'RBI press release' : 'RBI notification'} · {dateLabel(lead)}</p>
+                      <p className="meta">{researchSourceLabel(lead.source)} · {dateLabel(lead)}</p>
                       {url ? <a className="font-medium hover:underline break-words inline-block" href={url} target="_blank" rel="noopener noreferrer">{lead.title} <ArrowUpRight className="inline w-4 h-4" aria-label="opens official source in a new tab" /></a> :
                         <p className="font-medium break-words">{lead.title} <span className="meta">(link unavailable)</span></p>}
                     </div>

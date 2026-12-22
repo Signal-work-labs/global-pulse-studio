@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     # Private RBI Discover inbox; disabled until an allowed owner and token digest are configured.
     RBI_INBOX_OWNER_EMAIL: str = ""
     RBI_INBOX_TOKEN_SHA256: str = ""
+    INDIA_INBOX_TOKEN_SHA256: str = ""
 
     # Ingestion Controls
     REQUEST_TIMEOUT_SECONDS: float = 12.0

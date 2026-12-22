@@ -3,7 +3,7 @@ import { EventCluster, Source } from '../../types';
 import { useUrlState } from '../../useUrlState';
 import { X } from 'lucide-react';
 import { Alert, Empty, Skeleton } from '../ui';
-import { RbiResearchInbox } from './RbiResearchInbox';
+import { IndiaResearchInbox } from './IndiaResearchInbox';
 import { StoryDetail } from './StoryDetail';
 import { StoryMap } from './StoryMap';
 import { STORY_GRID, StoryRow } from './StoryRow';
@@ -64,7 +64,7 @@ export const Discover: React.FC<Props> = ({ version, sources, onResearch, onNewP
         </div>
       </header>
 
-      <RbiResearchInbox />
+      <IndiaResearchInbox />
 
       <div className="space-y-4">
         <div className="flex flex-wrap sm:flex-nowrap gap-3">

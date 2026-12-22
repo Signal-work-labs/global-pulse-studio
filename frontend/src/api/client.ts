@@ -83,11 +83,13 @@ const renderJobsPath = (projectId: string) => `${API_BASE}/projects/${encodeURIC
 export const renderJobFile = (projectId: string, jobId: string) =>
   `${renderJobsPath(projectId)}/${encodeURIComponent(jobId)}/file`;
 
-export interface RbiResearchLead {
+export type ResearchSource = 'all' | 'rbi' | 'sebi' | 'isro';
+
+export interface IndiaResearchLead {
   id: string;
   title: string;
   url: string;
-  source: 'press-release' | 'notification';
+  source: 'press-release' | 'notification' | 'sebi-press-release' | 'sebi-circular' | 'isro-update';
   published_at: string | null;
   publisher_date: string | null;
   first_seen_at: string;
@@ -95,10 +97,10 @@ export interface RbiResearchLead {
 }
 
 export const api = {
-  async listRbiResearchLeads(status: 'new' | 'reviewed', signal?: AbortSignal): Promise<{items: RbiResearchLead[]; limit: number}> {
-    return handleResponse(await fetch(`${API_BASE}/research-inbox/rbi?status=${status}`, { cache: 'no-store', signal }));
+  async listIndiaResearchLeads(status: 'new' | 'reviewed', source: ResearchSource = 'all', signal?: AbortSignal): Promise<{items: IndiaResearchLead[]; limit: number}> {
+    return handleResponse(await fetch(`${API_BASE}/research-inbox/rbi?status=${status}&source=${source}`, { cache: 'no-store', signal }));
   },
-  async reviewRbiResearchLead(id: string, reviewed: boolean): Promise<void> {
+  async reviewIndiaResearchLead(id: string, reviewed: boolean): Promise<void> {
     const res = await fetch(`${API_BASE}/research-inbox/rbi/${encodeURIComponent(id)}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reviewed }),
     });
