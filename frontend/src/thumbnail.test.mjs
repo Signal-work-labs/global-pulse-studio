@@ -27,3 +27,19 @@ test('export falls back to lower quality and refuses an oversize file', async ()
   assert.deepEqual(qualities, [.92, .82]);
   await assert.rejects(thumbnailJpeg(canvas, 10), /export limit/);
 });
+
+test('thumbnail shrinks the type instead of splitting a word in an approved image', () => {
+  const drawn = [];
+  const ctx = {
+    font: '',
+    fillRect() {},
+    drawImage() {},
+    fillText(value) { drawn.push(value); },
+    measureText(value) { return {width: value.length * Number(this.font.match(/(\d+)px/)?.[1] || 0) * .65}; },
+  };
+  const canvas = {getContext:()=>ctx};
+  assert.equal(drawThumbnail(canvas, {}, 640, 360, {
+    layout:'split', headline:'Synthetic satellite story', credit:'', zoom:1, x:.5, y:.5,
+  }), true);
+  assert.deepEqual(drawn,['SYNTHETIC','SATELLITE','STORY']);
+});

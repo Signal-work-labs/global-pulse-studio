@@ -43,13 +43,16 @@ export function drawThumbnail(canvas: HTMLCanvasElement, image: CanvasImageSourc
     ctx.fillStyle = fade; ctx.fillRect(0, 270, width, height - 270);
   }
   const left = 52, max = split ? 396 : 1176;
+  const headline = options.headline.toLocaleUpperCase().trim();
+  const words = headline ? headline.split(/\s+/u) : [];
   let lines: string[] = [], font = split ? 79 : 103;
   for (; font >= 36; font -= 2) {
     ctx.font = `800 ${font}px Arial, sans-serif`;
-    lines = wrapHeadline(options.headline.toLocaleUpperCase(), max, t => ctx.measureText(t).width);
+    if (words.some(word => ctx.measureText(word).width > max)) continue;
+    lines = wrapHeadline(headline, max, t => ctx.measureText(t).width);
     if (lines.length <= (split ? 5 : 2)) break;
   }
-  if (lines.length > (split ? 5 : 2)) return false;
+  if (font < 36) return false;
   const leading = font * 1.03, top = split ? (height - lines.length * leading) / 2 : 638 - lines.length * leading;
   if (lines.length && split) { ctx.fillStyle = '#ffbd6a'; ctx.fillRect(left, Math.max(38, top - 34), 66, 7); }
   ctx.fillStyle = '#fff9ed'; ctx.textBaseline = 'top';
