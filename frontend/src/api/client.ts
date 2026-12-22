@@ -70,6 +70,17 @@ export interface CommonsStill {
 }
 
 export const api = {
+  async getEditSession<T>(projectId: string, panel: 'timeline' | 'post', scriptId: string): Promise<{script_id: string; data: T} | null> {
+    const query = new URLSearchParams({ script_id: scriptId });
+    return handleResponse(await fetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}/edit-session/${panel}?${query}`, { cache: 'no-store' }));
+  },
+  async saveEditSession<T>(projectId: string, panel: 'timeline' | 'post', scriptId: string, data: T): Promise<void> {
+    const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}/edit-session/${panel}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ script_id: scriptId, data }),
+    });
+    if (!res.ok) throw await apiError(res);
+  },
+
   async me(): Promise<{ email: string | null; is_admin: boolean }> {
     return handleResponse(await fetch(`${API_BASE}/auth/me`));
   },

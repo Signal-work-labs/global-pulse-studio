@@ -170,3 +170,10 @@ class MediaAsset(Base):
     project: Mapped["Project"] = relationship("Project", back_populates="media_assets")
 
 
+class EditSession(Base):
+    """Explicitly saved private editor state, removed with the source script."""
+    __tablename__ = "edit_sessions"
+
+    script_id: Mapped[str] = mapped_column(String(64), ForeignKey("scripts.id", ondelete="CASCADE"), primary_key=True)
+    panel: Mapped[str] = mapped_column(String(12), primary_key=True)
+    data: Mapped[dict] = mapped_column(JSON, nullable=False)

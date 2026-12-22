@@ -12,6 +12,7 @@ from app.config import settings
 from app.database import init_db
 from app.routers import health_router, radar_router, projects_router
 from app.routers.radar import scheduled_scans
+from app.routers.edit_sessions import router as edit_sessions_router
 from app.routers.projects import scheduled_watch
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent.parent / "frontend"
@@ -67,6 +68,7 @@ app.include_router(health_router)
 app.include_router(auth.router)
 app.include_router(radar_router)
 app.include_router(projects_router)
+app.include_router(edit_sessions_router)
 
 # Mount Vite production assets (only the built bundle; never the frontend source tree)
 if FRONTEND_DIST.exists() and (FRONTEND_DIST / "assets").exists():

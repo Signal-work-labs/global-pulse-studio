@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { api } from '../../api/client';
 import { NarrationScript, Project } from '../../types';
 import { cleanHashtags, destinations, Platform, postCopy, suggestedTags, videoFormat, videoIssue } from '../../publish';
 import { Alert, saveBlob } from '../ui';
@@ -15,6 +16,12 @@ const reviewItems = [
   'I reviewed the post text and will confirm the account, audience, and any required disclosures on the platform.',
 ] as const;
 
+interface SavedPost {
+  platform: Platform;
+  editions: Record<Platform, ReturnType<typeof edition>>;
+  credits: string;
+  ai_narration: boolean;
+}
 interface Props {
   open: boolean;
   imported?: File;
@@ -35,7 +42,14 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
   const [editions, setEditions] = useState(() => ({ youtube: edition(name, 'youtube'), 'youtube-long': edition(name, 'youtube-long'), instagram: edition(name, 'instagram') }));
   const [credits, setCredits] = useState('');
   const [aiNarration, setAiNarration] = useState(false);
+  const [localOnly, setLocalOnly] = useState(false);
+  const [draftReady, setDraftReady] = useState(false);
+  const [draftStatus, setDraftStatus] = useState('');
+  const [draftError, setDraftError] = useState('');
+  const [reload, setReload] = useState(0);
+  const [saving, setSaving] = useState(false);
   const [checks, setChecks] = useState<boolean[]>([false, false, false]);
+  const draftRevision = useRef(0);
   const heading = useRef<HTMLHeadingElement>(null);
   const previousImport = useRef<File>();
   const video = useRef<HTMLVideoElement>(null);
@@ -45,7 +59,7 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
   const widescreen = meta && videoFormat(meta) === 'long';
   const problem = videoIssue(meta, platform);
   const isYoutube = platform !== 'instagram';
-  const availablePlatforms: Platform[] = widescreen ? ['youtube-long'] : ['youtube', 'instagram'];
+  const availablePlatforms: Platform[] = !meta ? ['youtube', 'youtube-long', 'instagram'] : widescreen ? ['youtube-long'] : ['youtube', 'instagram'];
   const copyLimit = isYoutube ? 5000 : 2200;
   const titleOk = !isYoutube || Boolean(current.title.trim()) && !/[<>]/.test(current.title);
   const tooMany = tags.length > 5;
@@ -72,7 +86,43 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
     previousImport.current = imported;
   // Only changes in the timeline handoff should reset the import.
   }, [imported]);
-  const reset = () => setChecks([false, false, false]);
+  useEffect(() => {
+    if (!open || !script?.id || draftReady || localOnly) return;
+    let cancelled = false;
+    setDraftError(''); setDraftStatus('Loading saved post drafts…');
+    api.getEditSession<SavedPost>(project.id, 'post', script.id).then(stored => {
+      if (cancelled) return;
+      if (stored) {
+        const d = stored.data;
+        setPlatform(d.platform); setEditions(d.editions); setCredits(d.credits); setAiNarration(d.ai_narration);
+      }
+      setChecks([false, false, false]);
+      setDraftStatus(stored ? 'Saved post drafts restored. Recheck the video and publishing checklist.' : 'No saved post draft yet.');
+      setDraftReady(true);
+    }).catch(e => {
+      if (!cancelled) { setDraftError(e instanceof Error ? e.message : 'Could not load saved post drafts.'); setDraftStatus(''); }
+    });
+    return () => { cancelled = true; };
+  }, [open, script?.id, project.id, draftReady, localOnly, reload]);
+
+  const saveDraft = async () => {
+    if (!script || !draftReady) return;
+    const revision = draftRevision.current;
+    setSaving(true); setDraftError(''); setDraftStatus('Saving post drafts…');
+    try {
+      await api.saveEditSession(project.id, 'post', script.id, { platform, editions, credits, ai_narration: aiNarration } satisfies SavedPost);
+      setDraftStatus(draftRevision.current === revision ? 'Post drafts saved to your private project.' : 'Earlier post drafts saved; newer changes are not saved yet.');
+    } catch (e) {
+      setDraftError(e instanceof Error ? e.message : 'Could not save the post drafts.');
+      setDraftStatus('Your unsaved drafts are still here.');
+    } finally { setSaving(false); }
+  };
+  const reset = () => { draftRevision.current++; setChecks([false, false, false]); setDraftStatus('Unsaved post details.'); };
+  useEffect(() => {
+    if (!meta) return;
+    if (widescreen && platform !== 'youtube-long') { setPlatform('youtube-long'); reset(); }
+    if (!widescreen && platform === 'youtube-long') { setPlatform('youtube'); reset(); }
+  }, [meta, platform, widescreen]);
   const update = (field: keyof typeof current, value: string) => {
     setEditions(all => ({ ...all, [platform]: { ...all[platform], [field]: value } }));
     reset();
@@ -99,8 +149,19 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
     `post-${platform}.txt`,
   );
 
+  if (open && script && !draftReady && !localOnly) return <section className="space-y-3" aria-label="Saved post drafts">
+    <h2>Prepare post</h2>
+    {draftError ? <><Alert>{draftError}</Alert><button className="btn" onClick={() => setReload(n => n + 1)}>Retry loading post drafts</button><button className="btn" onClick={() => setLocalOnly(true)}>Continue without saving</button></> : <p role="status" className="meta">Loading saved post drafts…</p>}
+  </section>;
+
   return (
     <section hidden={!open} className="mx-auto max-w-2xl space-y-5" aria-label="Prepare post">
+        <div className="space-y-2 border-b border-line pb-3">
+          {script && <button className="btn" disabled={!draftReady || saving} onClick={saveDraft}>{saving ? 'Saving…' : 'Save post drafts'}</button>}
+          <p className="meta">Save text, credits and disclosure settings for all three formats to this private project. The video and review checks are not saved; nothing is published.</p>
+          <p role="status" className="meta">{localOnly ? "Editing without persistence. Post details will be lost on reload." : draftStatus}</p>
+          {draftError && <Alert>{draftError}</Alert>}
+        </div>
         <ol aria-label="Publishing steps" className="grid grid-cols-3 gap-2 text-sm border-b border-line">
           {steps.map((label, i) => <li key={label} aria-current={step === i ? 'step' : undefined}
             className={step === i ? 'border-b-2 border-accent pb-3 font-semibold text-accent' : 'pb-3 text-muted'}>{i + 1}. {label}</li>)}
@@ -207,7 +268,7 @@ export const PublishPanel: React.FC<Props> = ({ open, imported, project, script,
         <div className="flex flex-wrap gap-2 justify-between border-t border-line pt-3">
           {step > 0 ? <button type="button" className="btn min-h-[44px]" onClick={() => next(step - 1)}>Back</button> : <span />}
           {step < 2 ? <button type="button" className="btn btn-primary min-h-[44px]"
-            disabled={!file || !!problem || !!error || (step === 1 && !copyOk)} onClick={() => next(step + 1)}>Continue</button>
+            disabled={saving || (step === 1 && (!file || !!problem || !!error || !copyOk))} onClick={() => next(step + 1)}>{step === 0 && !file ? 'Write post details' : 'Continue'}</button>
             : ready ? <a className="btn btn-primary min-h-[44px]" href={destinations[platform].url} target="_blank" rel="noopener noreferrer">
               {destinations[platform].action}</a>
               : <button className="btn btn-primary min-h-[44px]" disabled>{destinations[platform].action}</button>}
