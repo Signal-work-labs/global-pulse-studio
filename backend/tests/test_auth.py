@@ -33,6 +33,7 @@ def google(client, monkeypatch):
 async def _start_login(client: AsyncClient):
     res = await client.get("/api/auth/google")
     assert res.status_code == 302
+    assert res.headers["cache-control"] == "no-store"
     query = {k: v[0] for k, v in parse_qs(urlparse(res.headers["location"]).query).items()}
     return query
 
@@ -112,15 +113,18 @@ async def test_full_sign_in_then_sign_out(client: AsyncClient, google):
 
     res = await client.get("/api/auth/callback", params={"code": "auth-code", "state": query["state"]})
     assert res.status_code == 302 and res.headers["location"] == "/"
+    assert res.headers["cache-control"] == "no-store"
     sent = google["requests"][0]
     assert sent["code"] == ["auth-code"] and sent["code_verifier"][0]
 
-    assert (await client.get("/api/projects")).status_code == 200
+    projects = await client.get("/api/projects")
+    assert projects.status_code == 200
+    assert projects.headers["cache-control"] == "no-store"
     assert (await client.get("/api/auth/me")).json() == {"email": "editor@example.com", "is_admin": False}
 
     original_cookie = client.cookies.get(auth.SESSION_COOKIE)
     assert original_cookie
-    await client.get("/api/auth/logout")
+    assert (await client.get("/api/auth/logout")).headers["cache-control"] == "no-store"
     assert (await client.get("/api/projects")).status_code == 401
     client.cookies.set(auth.SESSION_COOKIE, original_cookie)
     assert (await client.get("/api/projects")).status_code == 401
