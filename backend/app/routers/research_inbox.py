@@ -1,7 +1,7 @@
 """Private Discover inbox for public RBI leads, not claims or verified facts."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import hashlib
 import hmac
 import json
@@ -25,12 +25,14 @@ from app.routers.edit_sessions import CACHE_HEADERS, problem
 
 ROOT = "/api/research-inbox/rbi"
 INGEST_PATH = ROOT + "/ingest"
+INDIA_INGEST_PATH = ROOT + "/india/ingest"
+INDIA_SOURCES = {"sebi-press-release", "sebi-circular", "isro-update"}
 router = APIRouter(prefix=ROOT, tags=["Private RBI research inbox"])
 MAX_BODY = 64 * 1024
 MAX_LEADS = 5000
 PAGE = 50
 RBIKind = Literal["press-release", "notification"]
-SourceName = Literal["RBI Press Releases", "RBI Notifications", "press-release", "notification"]
+SourceName = Literal["RBI Press Releases", "RBI Notifications", "press-release", "notification", "sebi-press-release", "sebi-circular", "isro-update"]
 
 
 class Lead(BaseModel):
@@ -71,13 +73,18 @@ def browser_owner(request: Request) -> str:
     return who
 
 
-def service_owner(request: Request) -> str:
+def service_owner(request: Request, *, india: bool = False) -> str:
     header = request.headers.get("authorization", "")
     scheme, _, value = header.partition(" ")
     # Only accept long opaque ASCII credentials. Compare fixed-size hashes.
     if scheme.lower() != "bearer" or not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", value):
         raise problem(401, "A valid inbox service credential is required.")
     who, digest = configuration()
+    if india:
+        india_digest = settings.INDIA_INBOX_TOKEN_SHA256.strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", india_digest) or hmac.compare_digest(india_digest, digest):
+            raise problem(404, "India source intake is not configured.")
+        digest = india_digest
     if not hmac.compare_digest(hashlib.sha256(value.encode("ascii")).hexdigest(), digest):
         raise problem(401, "A valid inbox service credential is required.")
     return who
@@ -110,6 +117,28 @@ def canonical(source: SourceName, value: str) -> tuple[RBIKind, str]:
     raise problem(422, "A lead does not match the approved official RBI source URL format.")
 
 
+INDIA_LINKS = {
+    "sebi-press-release": ("www.sebi.gov.in", r"/media-and-notifications/press-releases/[a-z]{3}-20\d{2}/[a-z0-9-]+_\d+\.html"),
+    "sebi-circular": ("www.sebi.gov.in", r"/legal/circulars/[a-z]{3}-20\d{2}/[a-z0-9-]+_\d+\.html"),
+    "isro-update": ("www.isro.gov.in", r"/ISRO_EN/[A-Za-z0-9_-]+\.html"),
+}
+
+
+def india_canonical(source, value):
+    if source not in INDIA_LINKS or not value.isascii() or re.search(r"[\s\\<>]", value):
+        raise problem(422, "Expected an approved SEBI or ISRO source link.")
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        raise problem(422, "Expected an approved SEBI or ISRO source link.") from None
+    host, pattern = INDIA_LINKS[source]
+    if (parts.scheme != "https" or parts.netloc != host or parts.query
+            or not re.fullmatch(pattern, parts.path)
+            or source == "isro-update" and parts.path.lower().endswith(("/archives.html", "/index.html", "/press.html"))):
+        raise problem(422, "Expected an approved SEBI or ISRO source link.")
+    return source, f"https://{host}{parts.path}"
+
+
 def clean_text(value: str | None, limit: int) -> str | None:
     if value is None:
         return None
@@ -133,7 +162,16 @@ def lead_data(row: ResearchLead):
 
 @router.post("/ingest")
 async def ingest(request: Request, db: AsyncSession = Depends(get_db)):
-    owner = service_owner(request)
+    return await ingest_batch(request, db, india=False)
+
+
+@router.post("/india/ingest")
+async def ingest_india(request: Request, db: AsyncSession = Depends(get_db)):
+    return await ingest_batch(request, db, india=True)
+
+
+async def ingest_batch(request, db, *, india):
+    owner = service_owner(request, india=india)
     if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
         raise problem(415, "Expected JSON leads.")
     raw = bytearray()
@@ -147,14 +185,21 @@ async def ingest(request: Request, db: AsyncSession = Depends(get_db)):
         raise problem(422, "The public lead batch is invalid.") from None
     normalized = {}
     for entry in batch.leads:
-        source, url = canonical(entry.source, entry.url)
+        source, url = (india_canonical if india else canonical)(entry.source, entry.url)
         title = clean_text(entry.title, 300)
-        date = clean_text(entry.publisher_date, 100)
+        publisher_date = clean_text(entry.publisher_date, 100)
+        if india:
+            try:
+                if not publisher_date or not re.fullmatch(r"20\d{2}-\d{2}-\d{2}", publisher_date) or entry.published_at:
+                    raise ValueError
+                date.fromisoformat(publisher_date)
+            except ValueError:
+                raise problem(422, "Supply the publisher calendar date (YYYY-MM-DD), without an inferred timestamp.") from None
         if not title:
             raise problem(422, "A lead needs a nonempty title.")
         ident = hashlib.sha256((owner + "\n" + url).encode()).hexdigest()
         normalized.setdefault(ident, ResearchLead(id=ident, owner_email=owner, title=title, source=source, url=url,
-                              published_at=iso(entry.published_at), publisher_date=date))
+                              published_at=iso(entry.published_at), publisher_date=publisher_date))
     existing = set((await db.scalars(select(ResearchLead.id).where(ResearchLead.id.in_(list(normalized))))).all())
     count = await db.scalar(select(func.count()).select_from(ResearchLead).where(ResearchLead.owner_email == owner))
     if count + len(normalized) - len(existing) > MAX_LEADS:
@@ -177,10 +222,16 @@ async def ingest(request: Request, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("")
-async def inbox(request: Request, status: Literal["new", "reviewed"] = "new", db: AsyncSession = Depends(get_db)):
+async def inbox(request: Request, status: Literal["new", "reviewed"] = "new", source: Literal["all", "rbi", "sebi", "isro"] = "all", db: AsyncSession = Depends(get_db)):
     owner = browser_owner(request)
     reviewed = ResearchLead.reviewed_at.is_not(None) if status == "reviewed" else ResearchLead.reviewed_at.is_(None)
-    rows = (await db.scalars(select(ResearchLead).where(ResearchLead.owner_email == owner, reviewed)
+    selected = {
+        "all": {"press-release", "notification", *INDIA_SOURCES},
+        "rbi": {"press-release", "notification"},
+        "sebi": {"sebi-press-release", "sebi-circular"},
+        "isro": {"isro-update"},
+    }[source]
+    rows = (await db.scalars(select(ResearchLead).where(ResearchLead.owner_email == owner, reviewed, ResearchLead.source.in_(selected))
                              .order_by(ResearchLead.first_seen_at.desc(), ResearchLead.id).limit(PAGE))).all()
     return response({"items": [lead_data(row) for row in rows], "limit": PAGE})
 

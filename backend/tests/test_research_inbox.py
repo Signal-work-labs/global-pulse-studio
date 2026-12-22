@@ -72,3 +72,39 @@ async def test_fixed_rbi_paths_and_payload_caps(client, monkeypatch):
     assert (await client.post(ROOT + "/ingest", json={"leads": [LEAD] * 51}, headers=key)).status_code == 422
     monkeypatch.setattr(research_inbox, "MAX_BODY", 30)
     assert (await client.post(ROOT + "/ingest", json={"leads": [LEAD]}, headers=key)).status_code == 413
+
+
+@pytest.mark.asyncio
+async def test_india_inbox_separate_scope_valid_dates_and_source_filters(client, sign_in, monkeypatch):
+    itoken = "Y" * 43
+    monkeypatch.setattr(settings, "RBI_INBOX_OWNER_EMAIL", "editor@example.com")
+    monkeypatch.setattr(settings, "RBI_INBOX_TOKEN_SHA256", hashlib.sha256(TOKEN.encode()).hexdigest())
+    monkeypatch.setattr(settings, "INDIA_INBOX_TOKEN_SHA256", hashlib.sha256(itoken.encode()).hexdigest())
+    rbi = {"Authorization": "Bearer " + TOKEN}
+    india = {"Authorization": "Bearer " + itoken}
+    new = ROOT + "/india/ingest"
+    sebi = {"title": "SEBI example", "url": "https://www.sebi.gov.in/legal/circulars/dec-2026/common-code_106360.html",
+            "source": "sebi-circular", "publisher_date": "2026-12-18"}
+    isro = {"title": "ISRO example", "url": "https://www.isro.gov.in/ISRO_EN/Update_on_GSLV_F18_NVS_03.html",
+            "source": "isro-update", "publisher_date": "2026-12-04"}
+    assert (await client.post(new, json={"leads": [sebi]}, headers=rbi)).status_code == 401
+    assert (await client.post(ROOT + "/ingest", json={"leads": [LEAD]}, headers=india)).status_code == 401
+    assert (await client.post(ROOT + "/ingest", json={"leads": [sebi]}, headers=rbi)).status_code == 422
+    assert (await client.post(new, json={"leads": [LEAD]}, headers=india)).status_code == 422
+    for row in ({**sebi, "publisher_date": "2026-02-30"}, {**isro, "publisher_date": "Dec 04, 2026"},
+                {**isro, "url": "https://www.isro.gov.in/ISRO_EN/Archives.html"},
+                {**sebi, "url": sebi["url"] + "?redirect=https://example.com"},
+                {**sebi, "url": sebi["url"].replace("www.sebi.gov.in", "www.sebi.gov.in@example.com")}):
+        assert (await client.post(new, json={"leads": [row]}, headers=india)).status_code == 422
+    assert (await client.post(ROOT + "/ingest", json={"leads": [LEAD]}, headers=rbi)).status_code == 201
+    assert (await client.post(new, json={"leads": [sebi, isro]}, headers=india)).json()["inserted"] == 2
+    await sign_in("editor@example.com")
+    for filter_value, count in (("all",3), ("rbi",1), ("sebi",1), ("isro",1)):
+        items = (await client.get(ROOT, params={"source": filter_value})).json()["items"]
+        assert len(items) == count
+    row = (await client.get(ROOT, params={"source":"sebi"})).json()["items"][0]
+    await client.patch(ROOT + "/" + row["id"], json={"reviewed":True})
+    assert (await client.post(new, json={"leads": [{**sebi, "url": sebi["url"] + "#ref"}]}, headers=india)).json()["inserted"] == 0
+    assert (await client.get(ROOT, params={"source":"sebi","status":"reviewed"})).json()["items"][0]["id"] == row["id"]
+    await sign_in("mate@example.com")
+    assert (await client.get(ROOT, params={"source":"sebi"})).status_code == 404
