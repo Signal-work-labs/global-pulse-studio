@@ -13,6 +13,7 @@ class Settings(BaseSettings):
 
     # Persistence
     DATABASE_URL: str = "sqlite+aiosqlite:///./global_pulse.db"
+    RENDER_JOBS_ENABLED: bool = True
     
     # Ingestion Controls
     REQUEST_TIMEOUT_SECONDS: float = 12.0
