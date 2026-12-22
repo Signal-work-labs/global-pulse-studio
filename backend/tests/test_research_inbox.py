@@ -108,3 +108,38 @@ async def test_india_inbox_separate_scope_valid_dates_and_source_filters(client,
     assert (await client.get(ROOT, params={"source":"sebi","status":"reviewed"})).json()["items"][0]["id"] == row["id"]
     await sign_in("mate@example.com")
     assert (await client.get(ROOT, params={"source":"sebi"})).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_owner_private_draft_preserves_original_and_review_state(client, sign_in, monkeypatch):
+    monkeypatch.setattr(settings, "RBI_INBOX_OWNER_EMAIL", "editor@example.com")
+    monkeypatch.setattr(settings, "RBI_INBOX_TOKEN_SHA256", hashlib.sha256(TOKEN.encode()).hexdigest())
+    monkeypatch.setattr(settings, "SHARED_PROJECTS", True)
+    key = {"Authorization": "Bearer " + TOKEN}
+    assert (await client.post(ROOT + "/ingest", json={"leads": [LEAD]}, headers=key)).status_code == 201
+    await sign_in("editor@example.com")
+    lead = (await client.get(ROOT)).json()["items"][0]
+    draft = ROOT + "/" + lead["id"] + "/draft"
+    made = await client.post(draft, json={})
+    assert made.status_code == 201, made.text
+    assert made.headers["cache-control"] == "no-store"
+    project_id = made.json()["project_id"]
+    path = "/api/projects/" + project_id
+    detail = (await client.get(path)).json()
+    assert detail["status"] == "concept"
+    assert detail["lead_provenance"] == {key: lead[key] for key in
+                                         ("title", "url", "publisher_date", "published_at", "source")}
+    assert (await client.get(path + "/claims")).json() == []
+    assert (await client.get(ROOT)).json()["items"][0]["reviewed_at"] is None
+    assert (await client.patch(path, json={"title": "Working headline"})).status_code == 200
+    retried = await client.post(draft, json={"title": "Ignored client data"})
+    assert retried.status_code == 200 and retried.json() == made.json()
+    assert (await client.get(path)).json()["title"] == "Working headline"
+    assert len((await client.get("/api/projects")).json()) == 1
+    for other in ("mate@example.com", "boss@example.com"):
+        await sign_in(other)
+        assert (await client.post(draft)).status_code == 404
+        assert (await client.get(path)).status_code == 404
+        assert (await client.get("/api/projects")).json() == []
+    client.cookies.clear()
+    assert (await client.post(draft, headers=key)).status_code == 401

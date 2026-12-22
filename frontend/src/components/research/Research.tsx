@@ -38,6 +38,14 @@ export const Research: React.FC<Props> = (p) => {
         <button className="btn btn-primary" onClick={p.onWriteScript}>Write the script</button>
       </ProjectHeader>
 
+      {project.lead_provenance && <section className="panel space-y-2" aria-label="Original publisher lead">
+        <h2>Original publisher lead</h2>
+        <p className="meta">Private draft · Not an independently verified claim</p>
+        <Ext href={project.lead_provenance.url}>{project.lead_provenance.title}</Ext>
+        <p className="meta">{project.lead_provenance.publisher_date || project.lead_provenance.published_at || 'Publisher date unavailable'}</p>
+        <p className="meta">Read the original before adding facts to check. The inbox review status is unchanged.</p>
+      </section>}
+
       {readiness && <Readiness readiness={readiness} />}
 
       <Tabs label="Research" tabs={tabs} value={tab} onChange={setTab}>

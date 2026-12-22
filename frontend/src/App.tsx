@@ -429,6 +429,10 @@ export const App: React.FC<{ me: { email: string | null; is_admin: boolean } }> 
             version={storyVersion}
             sources={sources}
             onResearch={handleCreateProjectFromCluster}
+            onOpenDraft={async id => {
+              await fetchProjects(id);
+              handleStep("facts");
+            }}
             onNewProject={context.onNewProject}
             isCreating={isCreatingProject}
             onScan={handleScan}

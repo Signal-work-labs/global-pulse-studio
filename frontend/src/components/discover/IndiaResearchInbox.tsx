@@ -16,7 +16,7 @@ function dateLabel(value: IndiaResearchLead): string {
   return 'Publisher date unavailable';
 }
 
-export const IndiaResearchInbox: React.FC = () => {
+export const IndiaResearchInbox: React.FC<{onOpenDraft: (id: string) => Promise<void>}> = ({ onOpenDraft }) => {
   const [status, setStatus] = useState<'new' | 'reviewed'>('new');
   const [source, setSource] = useState<ResearchSource>('all');
   const [items, setItems] = useState<IndiaResearchLead[]>([]);
@@ -71,6 +71,18 @@ export const IndiaResearchInbox: React.FC = () => {
     } finally { setWorking(null); }
   };
 
+  const openDraft = async (lead: IndiaResearchLead) => {
+    setWorking(lead.id);
+    setError('');
+    setNotice('');
+    try {
+      const {project_id} = await api.openIndiaResearchDraft(lead.id);
+      await onOpenDraft(project_id);
+    } catch {
+      setError('Could not open the private draft. Try again; this will not create a duplicate.');
+    } finally { setWorking(null); }
+  };
+
   if (!visible) return null;
   return (
     <section className="panel space-y-3" aria-labelledby="india-inbox-heading" aria-busy={loading}>
@@ -114,10 +126,14 @@ export const IndiaResearchInbox: React.FC = () => {
                       {url ? <a className="font-medium hover:underline break-words inline-block" href={url} target="_blank" rel="noopener noreferrer">{lead.title} <ArrowUpRight className="inline w-4 h-4" aria-label="opens official source in a new tab" /></a> :
                         <p className="font-medium break-words">{lead.title} <span className="meta">(link unavailable)</span></p>}
                     </div>
+                    <div className="flex flex-wrap gap-2 shrink-0">
+                      {url && <button className="btn" aria-label={`Open story draft: ${lead.title}`} disabled={!!working}
+                        onClick={() => void openDraft(lead)}>Open story draft</button>}
                     <button className="btn-text shrink-0" aria-label={`${status === 'new' ? 'Mark reviewed' : 'Return to New'}: ${lead.title}`}
                       disabled={!!working} onClick={() => void toggleReviewed(lead)}>
                       {working === lead.id ? 'Saving…' : status === 'new' ? 'Mark reviewed' : 'Return to New'}
                     </button>
+                    </div>
                   </li>
                 );
               })}

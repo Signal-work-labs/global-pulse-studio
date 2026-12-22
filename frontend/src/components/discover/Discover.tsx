@@ -13,13 +13,14 @@ interface Props {
   version: number; // bump to refetch after a scan or a feed deletion
   sources: Source[];
   onResearch: (story: EventCluster) => void;
+  onOpenDraft: (id: string) => Promise<void>;
   onNewProject: () => void;
   isCreating: boolean;
   onScan: () => void;
   isScanning: boolean;
 }
 
-export const Discover: React.FC<Props> = ({ version, sources, onResearch, onNewProject, isCreating, onScan, isScanning }) => {
+export const Discover: React.FC<Props> = ({ version, sources, onResearch, onOpenDraft, onNewProject, isCreating, onScan, isScanning }) => {
   const [link, setLink] = useUrlState('stories', '');
   const filters = parseFilters(link);
   const setFilters = (f: StoryFilters) => setLink(formatFilters(f));
@@ -64,7 +65,7 @@ export const Discover: React.FC<Props> = ({ version, sources, onResearch, onNewP
         </div>
       </header>
 
-      <IndiaResearchInbox />
+      <IndiaResearchInbox onOpenDraft={onOpenDraft} />
 
       <div className="space-y-4">
         <div className="flex flex-wrap sm:flex-nowrap gap-3">

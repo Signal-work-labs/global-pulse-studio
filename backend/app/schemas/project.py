@@ -182,6 +182,8 @@ class ProjectResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    lead_provenance: Optional[dict] = None
+
     model_config = ConfigDict(from_attributes=True)
 
 
