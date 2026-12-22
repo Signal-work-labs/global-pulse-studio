@@ -4,6 +4,7 @@ import { ProjectContext, ProjectHeader } from '../ProjectHeader';
 import { useUrlState } from '../../useUrlState';
 import { useReadiness } from '../ProjectSteps';
 import { day, Empty, Ext, Tabs } from '../ui';
+import { EditorialBrief } from './EditorialBrief';
 import { ClaimList } from './ClaimList';
 import { Disagreements } from './Disagreements';
 import { Readiness } from './Readiness';
@@ -38,13 +39,7 @@ export const Research: React.FC<Props> = (p) => {
         <button className="btn btn-primary" onClick={p.onWriteScript}>Write the script</button>
       </ProjectHeader>
 
-      {project.lead_provenance && <section className="panel space-y-2" aria-label="Original publisher lead">
-        <h2>Original publisher lead</h2>
-        <p className="meta">Private draft · Not an independently verified claim</p>
-        <Ext href={project.lead_provenance.url}>{project.lead_provenance.title}</Ext>
-        <p className="meta">{project.lead_provenance.publisher_date || project.lead_provenance.published_at || 'Publisher date unavailable'}</p>
-        <p className="meta">Read the original before adding facts to check. The inbox review status is unchanged.</p>
-      </section>}
+      <EditorialBrief key={project.id} project={project} readiness={readiness} />
 
       {readiness && <Readiness readiness={readiness} />}
 

@@ -200,6 +200,8 @@ async def update_project(project_id: str, payload: ProjectUpdate, db: AsyncSessi
             detail=f"Project '{project_id}' not found.",
         )
 
+    if payload.editorial_brief is not None:
+        project.editorial_brief = payload.editorial_brief.model_dump()
     if payload.title is not None:
         project.title = payload.title
     if payload.target_duration_mins is not None:

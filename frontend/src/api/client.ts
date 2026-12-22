@@ -255,6 +255,7 @@ export const api = {
       title?: string;
       target_duration_mins?: number;
       status?: string;
+      editorial_brief?: NonNullable<Project["editorial_brief"]>;
       selected_angle?: string;
       language?: string;
     }

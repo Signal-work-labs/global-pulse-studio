@@ -104,3 +104,25 @@ async def test_private_projects_are_inaccessible_to_another_allowed_account(clie
     assert (await client.patch(url, json={"title": "Not allowed"})).status_code == 404
     await sign_in("boss@example.com")
     assert (await client.get(url)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_editorial_brief_private_and_does_not_change_claim_or_verification(client, sign_in):
+    await sign_in("editor@example.com")
+    pid = (await client.post("/api/projects", json={"title": "Research draft"})).json()["id"]
+    project = f"/api/projects/{pid}"
+    assert (await client.post(project + "/claims", json={"text": "A press release asserts a date."})).status_code == 201
+    notes = {"angle": "What changed?", "source_notes": "The release names a start date.",
+             "unknowns": "No independent confirmation.", "next_check": "Read the implementation circular."}
+    saved = await client.patch(project, json={"editorial_brief": notes})
+    assert saved.status_code == 200 and saved.json()["editorial_brief"] == notes
+    assert (await client.get(project)).json()["editorial_brief"] == notes
+    assert (await client.get(project + "/claims")).json()[0]["status"] == "unverified"
+    assert (await client.get(project)).json()["status"] == "concept"
+    for invalid in ({"unknowns": "x" * 1001}, {"verified": True}):
+        assert (await client.patch(project, json={"editorial_brief": invalid})).status_code == 422
+    await sign_in("mate@example.com")
+    assert (await client.get(project)).status_code == 404
+    assert (await client.patch(project, json={"editorial_brief": notes})).status_code == 404
+    await sign_in("editor@example.com")
+    assert (await client.patch(project, json={"title": "Edited title"})).json()["editorial_brief"] == notes

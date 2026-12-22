@@ -21,7 +21,16 @@ class ProjectCreate(BaseModel):
     language: Language = "en"
 
 
+class EditorialBrief(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    angle: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
+    source_notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
+    unknowns: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
+    next_check: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
+
+
 class ProjectUpdate(BaseModel):
+    editorial_brief: Optional[EditorialBrief] = None
     title: Optional[ProjectTitle] = None
     target_duration_mins: Optional[DurationMins] = None
     status: Optional[ProjectStatus] = None
@@ -182,6 +191,7 @@ class ProjectResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    editorial_brief: Optional[EditorialBrief] = None
     lead_provenance: Optional[dict] = None
 
     model_config = ConfigDict(from_attributes=True)
