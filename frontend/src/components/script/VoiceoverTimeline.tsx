@@ -9,6 +9,7 @@ import { Verdict } from '../Verdict';
 import { CommonsSearch } from './CommonsSearch';
 import { useMicrophone } from './useMicrophone';
 import { FinalCutReview } from './FinalCutReview';
+import { RenderHistory } from './RenderHistory';
 import { reviewGaps } from '../../finalReview';
 
 interface Take {
@@ -406,6 +407,8 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
       {error && <Alert>{error}</Alert>}
       {working && <p role="status" className="meta">{working}</p>}
       {!scenes.length && <Alert tone="warn">Include at least one scene to make a cut.</Alert>}
+
+      {!localOnly && <RenderHistory key={project.id} projectId={project.id} disabled={busy} />}
 
       <div className="cut-main">
         <aside className="cut-bin" aria-label="Scene bin">

@@ -389,7 +389,8 @@ def _assemble_voiceover(ffmpeg: str, plan, takes: dict[int, bytes], path: Path):
     return {**plan, "scenes": scenes, "credits_start": cursor, "total": cursor + CREDIT_FRAMES, "narrated": True, "silent_scenes": silent}
 
 
-def render_zip(plan, language: str, takes: dict[int, bytes] | None = None) -> bytes:
+def render_zip(plan, language: str, takes: dict[int, bytes] | None = None, *,
+               max_output: int | None = None, post_drafts: dict | None = None) -> bytes:
     status = render.toolchain_status()
     if not status["available"]:
         raise render.RenderUnavailable(status["missing"])
@@ -467,10 +468,18 @@ def render_zip(plan, language: str, takes: dict[int, bytes] | None = None) -> by
                          "-metadata:s:s:0", f"language={'hin' if language == 'hi' else 'eng'}",
                          "-movflags", "+faststart", str(captioned)])
             captioned.replace(video)
+        if max_output is not None and video.stat().st_size > max_output:
+            raise KitError("This rough export is too large. Queue a shorter cut.")
         result = io.BytesIO()
         with zipfile.ZipFile(result, "w", compression=zipfile.ZIP_DEFLATED) as kit:
             kit.write(video, video.name, compress_type=zipfile.ZIP_STORED)
             kit.writestr("recording-script.txt", read)
             kit.writestr("caption-guide.srt", srt)
             kit.writestr("youtube-description.txt", desc)
+            if post_drafts:
+                kit.writestr("post-drafts.json", json.dumps(post_drafts, ensure_ascii=False, indent=2))
+            if max_output is not None:
+                kit.writestr("README.txt", "Rough export only. Review the video, captions, sources and rights before posting. Nothing has been posted.\n")
+        if max_output is not None and result.tell() > max_output:
+            raise KitError("This rough export is too large. Queue a shorter cut.")
         return result.getvalue()
