@@ -238,7 +238,10 @@ export interface ScriptOutline {
   updated_at: string;
 }
 
+export interface EditorialBriefNotes { angle: string; source_notes: string; unknowns: string; next_check: string }
+
 export interface Project {
+  editorial_brief?: EditorialBriefNotes | null;
   id: string;
   title: string;
   working_slug: string;
