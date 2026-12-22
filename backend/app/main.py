@@ -14,6 +14,7 @@ from app.routers import health_router, radar_router, projects_router
 from app.routers.radar import scheduled_scans
 from app.routers.edit_sessions import router as edit_sessions_router
 from app.routers.render_jobs import router as render_jobs_router, worker as render_jobs_worker
+from app.routers.research_inbox import INGEST_PATH as RBI_INGEST_PATH, router as research_inbox_router
 from app.routers.projects import scheduled_watch
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent.parent / "frontend"
@@ -47,6 +48,10 @@ PUBLIC_PATHS = {"/api/health"} | {f"/api/auth/{name}" for name in ("login", "goo
 
 @app.middleware("http")
 async def require_login(request: Request, call_next):
+    # Machine ingress bypasses only the browser cookie gate. Its router validates
+    # the dedicated write-only bearer before reading the request body.
+    if request.method == "POST" and request.url.path == RBI_INGEST_PATH:
+        return await call_next(request)
     needs_identity = request.url.path not in PUBLIC_PATHS or request.url.path in {"/api/auth/login", "/api/auth/me"}
     if needs_identity:
         request.state.studio_session_email = await auth.resolve_session_email(request)
@@ -73,6 +78,7 @@ app.include_router(radar_router)
 app.include_router(projects_router)
 app.include_router(edit_sessions_router)
 app.include_router(render_jobs_router)
+app.include_router(research_inbox_router)
 
 # Mount Vite production assets (only the built bundle; never the frontend source tree)
 if FRONTEND_DIST.exists() and (FRONTEND_DIST / "assets").exists():

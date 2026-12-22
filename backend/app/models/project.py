@@ -193,3 +193,18 @@ class RenderJob(Base):
     expires_at: Mapped[int] = mapped_column(Integer, index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(String(240), nullable=True)
+
+
+class ResearchLead(Base):
+    """Private review state for a public official source link."""
+    __tablename__ = "research_leads"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner_email: Mapped[str] = mapped_column(String(320), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    url: Mapped[str] = mapped_column(String(360), nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    published_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    publisher_date: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
