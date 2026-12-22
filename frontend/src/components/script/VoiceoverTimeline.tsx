@@ -12,6 +12,31 @@ import { useMicrophone } from './useMicrophone';
 interface Take {
   original: File; file: File; originalSeconds: number; seconds: number; narration: string;
 }
+interface SavedTake { shot_number: number; original_seconds: number; seconds: number; original: string; edited?: string | null; }
+interface SavedCut {
+  format: VideoFormat;
+  order: number[] | null;
+  excluded: number[];
+  holds: Record<number, number>;
+  takes: SavedTake[];
+  fingerprint: string;
+}
+function toBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1]);
+    reader.onerror = () => reject(new Error('Could not read the recording.'));
+    reader.readAsDataURL(blob);
+  });
+}
+function fromBase64(encoded: string, filename: string): File {
+  const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+  return new File([bytes], filename, { type: 'audio/wav' });
+}
+async function fingerprint(value: string): Promise<string> {
+  if (!crypto.subtle) throw new Error('Saved timelines require HTTPS or localhost.');
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))), b => b.toString(16).padStart(2, '0')).join('');
+}
 interface Props {
   open: boolean; project: Project; script: NarrationScript | null; pkg: ProjectProductionPackage | null;
   sceneBusy: boolean; onStageVisual: (shot: number, title: string) => void;
@@ -80,6 +105,12 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
   const latestPackage = useRef(pkg);
   const renderRevision = useRef(0);
   const [active, setActive] = useState(0);
+  const [skipDraft, setSkipDraft] = useState('');
+  const [draftKey, setDraftKey] = useState('');
+  const [draftStatus, setDraftStatus] = useState('');
+  const [draftError, setDraftError] = useState('');
+  const [retryLoad, setRetryLoad] = useState(0);
+  const [saving, setSaving] = useState(false);
   const [takes, setTakes] = useState<Record<number, Take>>({});
   const [startTrim, setStartTrim] = useState('0');
   const [endTrim, setEndTrim] = useState('0');
@@ -91,9 +122,13 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
   const audio = useRef<HTMLAudioElement | null>(null);
   const preview = useRef<HTMLVideoElement | null>(null);
   const mic = useMicrophone(open);
-  const busy = sceneBusy || !!working || mic.state !== 'idle';
+  const busy = saving || sceneBusy || !!working || mic.state !== 'idle';
   const allShots = pkg?.shots || [];
   const byNumber = new Map(allShots.map(shot => [shot.shot_number, shot]));
+  const currentFingerprint = JSON.stringify(allShots.map(s => [s.shot_number, s.kind, s.narration]));
+  const key = script?.id ? script.id + ':' + currentFingerprint : '';
+  const draftReady = !!key && draftKey === key;
+  const localOnly = !!key && skipDraft === key;
   const allOrder = allShots.map(shot => shot.shot_number);
   const sequence = (order ?? allOrder).filter(n => byNumber.has(n));
   const selected = sequence.filter(n => !excluded.includes(n)).map(n => byNumber.get(n)!);
@@ -116,6 +151,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
   const cutsChanged = () => {
     renderRevision.current++;
     setResult(undefined);
+    setDraftStatus('Unsaved timeline changes.');
     setError('');
     onCutChange();
   };
@@ -177,6 +213,69 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
       else if (button.right > lane.right) viewport.scrollLeft += button.right - lane.right + 8;
     }
   }, [number, sceneIndex, open, zoom]);
+  useEffect(() => {
+    if (!open || !script?.id || !pkg?.shots.length || draftReady || localOnly) return;
+    let cancelled = false;
+    setDraftError('');
+    setDraftStatus('Loading saved timeline…');
+    const scriptId = script.id;
+    (async () => {
+      try {
+        const expected = await fingerprint(currentFingerprint);
+        const stored = await api.getEditSession<SavedCut>(project.id, 'timeline', scriptId);
+        if (cancelled) return;
+        if (stored && stored.data.fingerprint === expected) {
+          const d = stored.data;
+          const validNumbers = new Set(allShots.map(s => s.shot_number));
+          if (d.order && (d.order.length !== validNumbers.size || d.order.some(n => !validNumbers.has(n))) ||
+              d.excluded.some(n => !validNumbers.has(n)) || Object.keys(d.holds).some(n => !validNumbers.has(Number(n))) ||
+              d.takes.some(t => !validNumbers.has(t.shot_number))) throw new Error('Saved scene numbers do not match this script.');
+          const restored: Record<number, Take> = {};
+          for (const t of d.takes) {
+            const original = fromBase64(t.original, `scene-${t.shot_number}-voice.wav`);
+            const edited = t.edited ? fromBase64(t.edited, `scene-${t.shot_number}-trimmed.wav`) : original;
+            restored[t.shot_number] = { original, file: edited, originalSeconds: t.original_seconds, seconds: t.seconds,
+              narration: byNumber.get(t.shot_number)!.narration };
+          }
+          setFormat(d.format); setOrder(d.order ?? undefined); setExcluded(d.excluded); setHolds(d.holds); setTakes(restored);
+          setDraftStatus('Saved timeline restored. Render the current cut before publishing.');
+        } else {
+          setDraftStatus(stored ? 'The saved timeline belongs to an older scene revision. Review the new cut before saving over it.' : 'No saved timeline yet.');
+        }
+        setDraftKey(key);
+      } catch (e) {
+        if (!cancelled) { setDraftError(e instanceof Error ? e.message : 'Could not restore the saved timeline.'); setDraftStatus(''); }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [open, project.id, key, draftReady, localOnly, retryLoad]);
+
+  const saveDraft = async () => {
+    if (!script || !draftReady) return;
+    const revision = renderRevision.current;
+    setSaving(true); setDraftError(''); setDraftStatus('Saving timeline and recordings…');
+    try {
+      let totalBytes = 0;
+      const saved: SavedTake[] = [];
+      for (const scene of allShots) {
+        const t = validTake(scene);
+        if (!t) continue;
+        const original = await toVoiceWav(t.original);
+        const edited = t.file === t.original ? null : await toVoiceWav(t.file);
+        totalBytes += original.wav.byteLength + (edited?.wav.byteLength || 0);
+        if (original.wav.byteLength > MAX_TAKE || (edited && edited.wav.byteLength > MAX_TAKE) || totalBytes > 24 * 1024 * 1024)
+          throw new Error('Saved recordings must fit within 8 MB per take and 24 MB total. Remove a take or record a shorter one before saving.');
+        saved.push({ shot_number: scene.shot_number, original_seconds: original.seconds, seconds: edited?.seconds ?? original.seconds,
+          original: await toBase64(new Blob([original.wav], { type: "audio/wav" })), edited: edited ? await toBase64(new Blob([edited.wav], { type: "audio/wav" })) : null });
+      }
+      await api.saveEditSession(project.id, 'timeline', script.id, { format, order: order ?? null, excluded, holds, takes: saved,
+        fingerprint: await fingerprint(currentFingerprint) } satisfies SavedCut);
+      setDraftStatus(renderRevision.current === revision ? 'Timeline and recordings saved to your private project.' : 'Earlier cut saved; your newer changes still need to be saved.');
+    } catch (e) {
+      setDraftError(e instanceof Error ? e.message : 'Could not save the timeline.');
+      setDraftStatus('Your unsaved edits are still here.');
+    } finally { setSaving(false); }
+  };
   const loadTake = async (file: File, scene: ProductionShot) => {
     setError('');
     if (!/\.(wav|mp3|m4a)$/i.test(file.name) || !file.size || file.size > MAX_TAKE) {
@@ -238,6 +337,11 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
     <button className="btn" onClick={() => onScript()}>Open script</button>
   </section>;
 
+  if (!draftReady && !localOnly) return <section className="space-y-3" aria-label="Saved timeline">
+    <h2>Video timeline</h2>
+    {draftError ? <><Alert>{draftError}</Alert><button className="btn" onClick={() => setRetryLoad(n => n + 1)}>Retry loading timeline</button><button className="btn" onClick={() => setSkipDraft(key)}>Continue without saving</button></> : <p role="status" className="meta">Loading saved timeline…</p>}
+  </section>;
+
   const wordsPerMinute = pkg?.narration?.words_per_minute;
   const readSeconds = shot ? narrationSeconds(shot.narration, wordsPerMinute) : 0;
   const endOfScenes = Math.max(0, total - 5 * FPS);
@@ -286,9 +390,13 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
             new Blob([sceneScript(pkg?.title || project.title, scenes)], { type: 'text/plain;charset=utf-8' }),
             project.working_slug + '-scene-scripts.txt',
           )}><FileText size={16} aria-hidden /> Scene scripts</button>
+          <button className="btn" disabled={busy || localOnly} onClick={saveDraft}>{saving ? 'Saving…' : 'Save timeline and voiceover'}</button>
           <button className="btn btn-primary" disabled={renderDisabled} onClick={make}><Film size={16} aria-hidden /> Render cut</button>
         </div>
       </header>
+      <p className="meta">Saving stores the current cut settings and voice recordings on the server for this private project (up to 24 MB of audio). It does not publish anything.</p>
+      <p role="status" className="meta">{localOnly ? "Editing without persistence. Timeline changes and takes will be lost on reload." : draftStatus}</p>
+      {draftError && <Alert>{draftError}</Alert>}
       {error && <Alert>{error}</Alert>}
       {working && <p role="status" className="meta">{working}</p>}
       {!scenes.length && <Alert tone="warn">Include at least one scene to make a cut.</Alert>}
@@ -493,7 +601,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
         </div>
       </div>}
       <div className="cut-status">
-        <p role="status" className="meta">{cutNotice || "Cut edits and takes are temporary. Save them before refreshing."}</p>
+        <p role="status" className="meta">{cutNotice || "Save timeline and voiceover to keep your work. Rendered previews remain temporary."}</p>
         {!!blocked.length && <p className="text-sm text-warn">Fix or leave out scenes needing review: {blocked.map(s => s.shot_number).join(', ')}.</p>}
         {scenes.length > profile.scenes && <p className="text-sm text-warn">This format supports {profile.scenes} scenes. Leave some out or switch formats.</p>}
         {total > maxFrames && <p className="text-sm text-warn">Trim the cut to {profile.minutes} minutes including credits.</p>}
