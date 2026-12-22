@@ -56,7 +56,11 @@ async def require_login(request: Request, call_next):
     if needs_identity:
         request.state.studio_session_email = await auth.resolve_session_email(request)
     if request.url.path in PUBLIC_PATHS or auth.session_email(request):
-        return await call_next(request)
+        response = await call_next(request)
+        # API responses and auth redirects may contain account data or set cookies.
+        if request.url.path.startswith("/api/") and request.url.path != "/api/health":
+            response.headers["Cache-Control"] = "no-store"
+        return response
     if request.method == "GET" and "text/html" in request.headers.get("accept", "") and not request.url.path.startswith("/api/"):
         return RedirectResponse("/api/auth/login", status_code=302, headers={"Cache-Control": "no-store"})
     return JSONResponse(status_code=401, content={"detail": "Sign in required."}, headers={"Cache-Control": "no-store"})
