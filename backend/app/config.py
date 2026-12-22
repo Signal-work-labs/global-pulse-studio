@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     # Persistence
     DATABASE_URL: str = "sqlite+aiosqlite:///./global_pulse.db"
     
+    # Private RBI Discover inbox; disabled until an allowed owner and token digest are configured.
+    RBI_INBOX_OWNER_EMAIL: str = ""
+    RBI_INBOX_TOKEN_SHA256: str = ""
+
     # Ingestion Controls
     REQUEST_TIMEOUT_SECONDS: float = 12.0
     MAX_CONCURRENT_FEEDS: int = 5

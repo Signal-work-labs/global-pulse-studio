@@ -177,3 +177,17 @@ class EditSession(Base):
     script_id: Mapped[str] = mapped_column(String(64), ForeignKey("scripts.id", ondelete="CASCADE"), primary_key=True)
     panel: Mapped[str] = mapped_column(String(12), primary_key=True)
     data: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+class ResearchLead(Base):
+    """Private review state for a public official source link."""
+    __tablename__ = "research_leads"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner_email: Mapped[str] = mapped_column(String(320), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    url: Mapped[str] = mapped_column(String(360), nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    published_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    publisher_date: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

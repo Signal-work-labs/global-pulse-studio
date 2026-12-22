@@ -1,0 +1,196 @@
+"""Private Discover inbox for public RBI leads, not claims or verified facts."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+import hmac
+import json
+import re
+import unicodedata
+from typing import Annotated, Literal
+from urllib.parse import parse_qsl, urlsplit
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import auth
+from app.config import settings
+from app.database import get_db
+from app.models.project import ResearchLead
+from app.routers.edit_sessions import CACHE_HEADERS, problem
+
+ROOT = "/api/research-inbox/rbi"
+INGEST_PATH = ROOT + "/ingest"
+router = APIRouter(prefix=ROOT, tags=["Private RBI research inbox"])
+MAX_BODY = 64 * 1024
+MAX_LEADS = 5000
+PAGE = 50
+RBIKind = Literal["press-release", "notification"]
+SourceName = Literal["RBI Press Releases", "RBI Notifications", "press-release", "notification"]
+
+
+class Lead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: Annotated[str, StringConstraints(min_length=1, max_length=300)]
+    url: Annotated[str, StringConstraints(min_length=1, max_length=500)]
+    source: SourceName
+    published_at: AwareDatetime | None = None
+    publisher_date: Annotated[str, StringConstraints(max_length=100)] | None = None
+
+
+class Batch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    leads: list[Lead] = Field(min_length=1, max_length=50)
+
+
+class Review(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reviewed: bool = Field(strict=True)
+
+
+def response(data, status_code=200):
+    return JSONResponse(data, status_code=status_code, headers=CACHE_HEADERS)
+
+
+def configuration() -> tuple[str, str]:
+    who = settings.RBI_INBOX_OWNER_EMAIL.strip().lower()
+    digest = settings.RBI_INBOX_TOKEN_SHA256.strip().lower()
+    if not who or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise problem(404, "Research inbox is not enabled.")
+    return who, digest
+
+
+def browser_owner(request: Request) -> str:
+    who, _ = configuration()
+    if auth.session_email(request) != who:
+        raise problem(404, "Research inbox not found.")
+    return who
+
+
+def service_owner(request: Request) -> str:
+    header = request.headers.get("authorization", "")
+    scheme, _, value = header.partition(" ")
+    # Only accept long opaque ASCII credentials. Compare fixed-size hashes.
+    if scheme.lower() != "bearer" or not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", value):
+        raise problem(401, "A valid inbox service credential is required.")
+    who, digest = configuration()
+    if not hmac.compare_digest(hashlib.sha256(value.encode("ascii")).hexdigest(), digest):
+        raise problem(401, "A valid inbox service credential is required.")
+    return who
+
+
+def canonical(source: SourceName, value: str) -> tuple[RBIKind, str]:
+    # Strict resource allowlist, no URL resolving/fetching. Real RBI notification
+    # links include Mode=0; it is a presentation option, not part of identity.
+    try:
+        if not value.isascii() or re.search(r"[\s\\<>]", value):
+            raise ValueError
+        ref = urlsplit(value)
+        if ref.scheme != "https" or ref.netloc.lower() not in {"rbi.org.in", "www.rbi.org.in"}:
+            raise ValueError
+        tuples = parse_qsl(ref.query.lower(), strict_parsing=True, max_num_fields=2)
+        args = dict(tuples)
+        if len(args) != len(tuples):
+            raise ValueError
+        root = "https://www.rbi.org.in/Scripts/"
+        path = ref.path.lower()
+        if source in {"RBI Press Releases", "press-release"} and path == "/scripts/bs_pressreleasedisplay.aspx":
+            if set(args) == {"prid"} and re.fullmatch(r"[1-9][0-9]{0,11}", args["prid"]):
+                return "press-release", root + "BS_PressReleaseDisplay.aspx?prid=" + args["prid"]
+        if source in {"RBI Notifications", "notification"} and path == "/scripts/notificationuser.aspx":
+            if (set(args) in ({"id"}, {"id", "mode"}) and args.get("mode", "0") == "0"
+                    and re.fullmatch(r"[1-9][0-9]{0,11}", args["id"])):
+                return "notification", root + "NotificationUser.aspx?Id=" + args["id"] + "&Mode=0"
+    except ValueError:
+        pass
+    raise problem(422, "A lead does not match the approved official RBI source URL format.")
+
+
+def clean_text(value: str | None, limit: int) -> str | None:
+    if value is None:
+        return None
+    # Preserve normal Unicode publisher titles; strip direction controls and markup.
+    text = " ".join("".join(c for c in unicodedata.normalize("NFC", value)
+                            if not unicodedata.category(c).startswith("C") or c.isspace()).split())
+    if len(text) > limit or "<" in text or ">" in text:
+        raise problem(422, "A lead contains invalid title or publisher date text.")
+    return text or None
+
+
+def iso(timestamp: datetime | None):
+    return timestamp.replace(tzinfo=timestamp.tzinfo or timezone.utc).isoformat() if timestamp else None
+
+
+def lead_data(row: ResearchLead):
+    return {"id": row.id, "title": row.title, "url": row.url, "source": row.source,
+            "published_at": row.published_at, "publisher_date": row.publisher_date,
+            "first_seen_at": iso(row.first_seen_at), "reviewed_at": iso(row.reviewed_at)}
+
+
+@router.post("/ingest")
+async def ingest(request: Request, db: AsyncSession = Depends(get_db)):
+    owner = service_owner(request)
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        raise problem(415, "Expected JSON leads.")
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > MAX_BODY:
+            raise problem(413, "The public lead batch is too large.")
+        raw.extend(chunk)
+    try:
+        batch = Batch.model_validate(json.loads(raw))
+    except (ValueError, TypeError, RecursionError):
+        raise problem(422, "The public lead batch is invalid.") from None
+    normalized = {}
+    for entry in batch.leads:
+        source, url = canonical(entry.source, entry.url)
+        title = clean_text(entry.title, 300)
+        date = clean_text(entry.publisher_date, 100)
+        if not title:
+            raise problem(422, "A lead needs a nonempty title.")
+        ident = hashlib.sha256((owner + "\n" + url).encode()).hexdigest()
+        normalized.setdefault(ident, ResearchLead(id=ident, owner_email=owner, title=title, source=source, url=url,
+                              published_at=iso(entry.published_at), publisher_date=date))
+    existing = set((await db.scalars(select(ResearchLead.id).where(ResearchLead.id.in_(list(normalized))))).all())
+    count = await db.scalar(select(func.count()).select_from(ResearchLead).where(ResearchLead.owner_email == owner))
+    if count + len(normalized) - len(existing) > MAX_LEADS:
+        raise problem(429, "The research inbox limit has been reached.")
+    inserted = 0
+    for ident, row in normalized.items():
+        if ident in existing:
+            continue
+        # A parallel repeat may win the primary key race. Never reset review state.
+        try:
+            async with db.begin_nested():
+                db.add(row)
+                await db.flush()
+            inserted += 1
+        except IntegrityError:
+            if not await db.get(ResearchLead, ident):
+                raise
+    await db.commit()
+    return response({"inserted": inserted, "duplicates": len(batch.leads) - inserted}, 201 if inserted else 200)
+
+
+@router.get("")
+async def inbox(request: Request, status: Literal["new", "reviewed"] = "new", db: AsyncSession = Depends(get_db)):
+    owner = browser_owner(request)
+    reviewed = ResearchLead.reviewed_at.is_not(None) if status == "reviewed" else ResearchLead.reviewed_at.is_(None)
+    rows = (await db.scalars(select(ResearchLead).where(ResearchLead.owner_email == owner, reviewed)
+                             .order_by(ResearchLead.first_seen_at.desc(), ResearchLead.id).limit(PAGE))).all()
+    return response({"items": [lead_data(row) for row in rows], "limit": PAGE})
+
+
+@router.patch("/{ident}")
+async def review(ident: str, value: Review, request: Request, db: AsyncSession = Depends(get_db)):
+    owner = browser_owner(request)
+    row = await db.scalar(select(ResearchLead).where(ResearchLead.id == ident, ResearchLead.owner_email == owner))
+    if row is None:
+        raise problem(404, "Research lead not found.")
+    row.reviewed_at = (row.reviewed_at or datetime.now(timezone.utc)) if value.reviewed else None
+    await db.commit()
+    return response(lead_data(row))

@@ -69,7 +69,28 @@ export interface CommonsStill {
   credit: string;
 }
 
+export interface RbiResearchLead {
+  id: string;
+  title: string;
+  url: string;
+  source: 'press-release' | 'notification';
+  published_at: string | null;
+  publisher_date: string | null;
+  first_seen_at: string;
+  reviewed_at: string | null;
+}
+
 export const api = {
+  async listRbiResearchLeads(status: 'new' | 'reviewed', signal?: AbortSignal): Promise<{items: RbiResearchLead[]; limit: number}> {
+    return handleResponse(await fetch(`${API_BASE}/research-inbox/rbi?status=${status}`, { cache: 'no-store', signal }));
+  },
+  async reviewRbiResearchLead(id: string, reviewed: boolean): Promise<void> {
+    const res = await fetch(`${API_BASE}/research-inbox/rbi/${encodeURIComponent(id)}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reviewed }),
+    });
+    if (!res.ok) throw await apiError(res);
+  },
+
   async getEditSession<T>(projectId: string, panel: 'timeline' | 'post', scriptId: string): Promise<{script_id: string; data: T} | null> {
     const query = new URLSearchParams({ script_id: scriptId });
     return handleResponse(await fetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}/edit-session/${panel}?${query}`, { cache: 'no-store' }));
