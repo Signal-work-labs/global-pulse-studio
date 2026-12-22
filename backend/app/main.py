@@ -13,6 +13,7 @@ from app.database import init_db
 from app.routers import health_router, radar_router, projects_router
 from app.routers.radar import scheduled_scans
 from app.routers.edit_sessions import router as edit_sessions_router
+from app.routers.render_jobs import router as render_jobs_router, worker as render_jobs_worker
 from app.routers.research_inbox import INGEST_PATH as RBI_INGEST_PATH, router as research_inbox_router
 from app.routers.projects import scheduled_watch
 
@@ -27,6 +28,8 @@ async def lifespan(app: FastAPI):
     await init_db()
     tasks = [asyncio.create_task(loop(every)) for loop, every in
              ((scheduled_scans, settings.SCAN_INTERVAL_MINUTES), (scheduled_watch, settings.WATCH_INTERVAL_HOURS)) if every > 0]
+    if settings.RENDER_JOBS_ENABLED:
+        tasks.append(asyncio.create_task(render_jobs_worker()))
     yield
     for task in tasks:
         task.cancel()
@@ -74,6 +77,7 @@ app.include_router(auth.router)
 app.include_router(radar_router)
 app.include_router(projects_router)
 app.include_router(edit_sessions_router)
+app.include_router(render_jobs_router)
 app.include_router(research_inbox_router)
 
 # Mount Vite production assets (only the built bundle; never the frontend source tree)

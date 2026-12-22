@@ -178,6 +178,23 @@ class EditSession(Base):
     panel: Mapped[str] = mapped_column(String(12), primary_key=True)
     data: Mapped[dict] = mapped_column(JSON, nullable=False)
 
+
+class RenderJob(Base):
+    """One rough export of an exact saved input, with bounded private retention."""
+    __tablename__ = "render_jobs"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(64), ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    owner_email: Mapped[str] = mapped_column(String(320), nullable=False)
+    input_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    format: Mapped[str] = mapped_column(String(5), nullable=False)
+    status: Mapped[str] = mapped_column(String(8), index=True)
+    created_at: Mapped[int] = mapped_column(Integer)
+    expires_at: Mapped[int] = mapped_column(Integer, index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(String(240), nullable=True)
+
+
 class ResearchLead(Base):
     """Private review state for a public official source link."""
     __tablename__ = "research_leads"

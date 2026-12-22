@@ -13,6 +13,7 @@ class Settings(BaseSettings):
 
     # Persistence
     DATABASE_URL: str = "sqlite+aiosqlite:///./global_pulse.db"
+    RENDER_JOBS_ENABLED: bool = True
     
     # Private RBI Discover inbox; disabled until an allowed owner and token digest are configured.
     RBI_INBOX_OWNER_EMAIL: str = ""

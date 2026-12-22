@@ -99,7 +99,7 @@ export const useScript = (projectId: string) => {
         ? `${added.length} fact${added.length === 1 ? '' : 's'} added to Research, not yet checked, with their cited reports attached.`
         : 'Nothing to add: every checkable fact is already in your list.');
     }),
-    uploadVisual: (shot: number, file: File) => run(`shot-${shot}`, async () => { await api.uploadAsset(projectId, shot, file); await refreshPkg(); }),
+    uploadVisual: (shot: number, file: File, credit?: string) => run(`shot-${shot}`, async () => { await api.uploadAsset(projectId, shot, file, undefined, credit); await refreshPkg(); }),
     stageCommons: (shot: number, title: string) => run('shot-' + shot, async () => { await api.stageCommons(projectId, shot, title); await refreshPkg(); }),
     makeMap: (shot: number) => run(`shot-${shot}`, async () => { await api.generateMap(projectId, shot); await refreshPkg(); }),
     makeImage: (shot: number) => run(`shot-${shot}`, async () => { await api.generateSceneImage(projectId, shot); await refreshPkg(); }),

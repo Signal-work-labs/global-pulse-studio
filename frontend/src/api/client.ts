@@ -69,6 +69,20 @@ export interface CommonsStill {
   credit: string;
 }
 
+export interface RenderJob {
+  id: string;
+  status: 'queued' | 'running' | 'ready' | 'failed';
+  format: VideoFormat;
+  created_at: string;
+  expires_at?: string | null;
+  error?: string | null;
+  kind: 'rough';
+}
+
+const renderJobsPath = (projectId: string) => `${API_BASE}/projects/${encodeURIComponent(projectId)}/render-jobs`;
+export const renderJobFile = (projectId: string, jobId: string) =>
+  `${renderJobsPath(projectId)}/${encodeURIComponent(jobId)}/file`;
+
 export interface RbiResearchLead {
   id: string;
   title: string;
@@ -88,6 +102,20 @@ export const api = {
     const res = await fetch(`${API_BASE}/research-inbox/rbi/${encodeURIComponent(id)}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reviewed }),
     });
+    if (!res.ok) throw await apiError(res);
+  },
+
+  async listRenderJobs(projectId: string): Promise<RenderJob[]> {
+    return handleResponse(await fetch(renderJobsPath(projectId), { cache: 'no-store' }));
+  },
+  async queueRenderJob(projectId: string): Promise<void> {
+    const res = await fetch(renderJobsPath(projectId), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+    if (!res.ok) throw await apiError(res);
+  },
+  async retryRenderJob(projectId: string, jobId: string): Promise<void> {
+    const res = await fetch(`${renderJobsPath(projectId)}/${encodeURIComponent(jobId)}/retry`, { method: 'POST' });
     if (!res.ok) throw await apiError(res);
   },
 

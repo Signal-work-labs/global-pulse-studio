@@ -8,6 +8,9 @@ import { Alert, saveBlob } from '../ui';
 import { Verdict } from '../Verdict';
 import { CommonsSearch } from './CommonsSearch';
 import { useMicrophone } from './useMicrophone';
+import { FinalCutReview } from './FinalCutReview';
+import { RenderHistory } from './RenderHistory';
+import { reviewGaps } from '../../finalReview';
 
 interface Take {
   original: File; file: File; originalSeconds: number; seconds: number; narration: string;
@@ -40,7 +43,7 @@ async function fingerprint(value: string): Promise<string> {
 interface Props {
   open: boolean; project: Project; script: NarrationScript | null; pkg: ProjectProductionPackage | null;
   sceneBusy: boolean; onStageVisual: (shot: number, title: string) => void;
-  onUploadVisual: (shot: number, file: File) => void;
+  onUploadVisual: (shot: number, file: File, credit?: string) => void;
   onScript: (shot?: ProductionShot) => void; onPublish: (video: File) => void; onCutChange: () => void;
 }
 
@@ -100,6 +103,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
   const [excluded, setExcluded] = useState<number[]>([]);
   const [holds, setHolds] = useState<Record<number, number>>({});
   const [durationText, setDurationText] = useState('');
+  const [uploadCredit, setUploadCredit] = useState('');
   const [cutNotice, setCutNotice] = useState('');
   const cutIdentity = useRef('');
   const latestPackage = useRef(pkg);
@@ -116,6 +120,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
   const [endTrim, setEndTrim] = useState('0');
   const [working, setWorking] = useState('');
   const [error, setError] = useState('');
+  const [playState, setPlayState] = useState<'waiting' | 'played' | 'error'>('waiting');
   const [result, setResult] = useState<{ zip: Blob; video?: File }>();
   const selectedButton = useRef<HTMLButtonElement | null>(null);
   const rail = useRef<HTMLDivElement | null>(null);
@@ -145,7 +150,9 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
   const count = selected.filter(s => validTake(s)).length;
   const bytes = selected.reduce((size,s) => size + (validTake(s)?.file.size || 0), 0);
   const blocked = selected.filter(s => blockReason(s, script));
-  const missingVisuals = selected.filter(s => !s.media_asset).length;
+  const finalGaps = reviewGaps(selected.map(s => ({ number: s.shot_number, sourceBlocked: blockReason(s, script),
+    hasVisual: !!s.media_asset, credit: s.media_asset?.source_credit, hasTake: !!validTake(s) })));
+  const missingVisuals = finalGaps.visuals.length;
   const durationFrames = Math.round(Number(durationText) * FPS);
   const durationOk = Number.isFinite(durationFrames) && durationFrames >= FPS && durationFrames <= maxFrames;
   const cutsChanged = () => {
@@ -202,7 +209,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
   }, [number, holds]);
 
   useEffect(() => {
-    setStartTrim('0'); setEndTrim('0');
+    setStartTrim('0'); setEndTrim('0'); setUploadCredit('');
   }, [number]);
   useEffect(() => {
     const target = selectedButton.current;
@@ -287,7 +294,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
       const seconds = await audioDuration(file);
       if (seconds > MAX_TAKE_SECONDS) throw new Error(`Keep each take to ${MAX_TAKE_SECONDS} seconds or less.`);
       setTakes(all => ({ ...all, [scene.shot_number]: { original: file, file, originalSeconds: seconds, seconds, narration: scene.narration } }));
-      setStartTrim('0'); setEndTrim('0'); cutsChanged();
+      setStartTrim('0'); setEndTrim('0'); setUploadCredit(''); cutsChanged();
     } catch (e) { setError(e instanceof Error ? e.message : 'Couldn’t read the audio.'); }
     finally { setWorking(''); }
   };
@@ -297,7 +304,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
     mic.start(({ wav, seconds }) => {
       const file = new File([wav], `scene-${scene.shot_number}-voice.wav`, { type: 'audio/wav' });
       setTakes(all => ({ ...all, [scene.shot_number]: { original: file, file, originalSeconds: seconds, seconds, narration: scene.narration } }));
-      setStartTrim('0'); setEndTrim('0'); cutsChanged();
+      setStartTrim('0'); setEndTrim('0'); setUploadCredit(''); cutsChanged();
     });
   };
   const trim = async (n: number, source: Take) => {
@@ -312,7 +319,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
     finally { setWorking(''); }
   };
   const make = async () => {
-    setError(''); setWorking('Rendering the cut…'); setResult(undefined);
+    setError(''); setWorking('Rendering the cut…'); setResult(undefined); setPlayState('waiting');
     const revision = ++renderRevision.current;
     try {
       const files = Object.fromEntries(selected.flatMap(s => {
@@ -401,6 +408,8 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
       {working && <p role="status" className="meta">{working}</p>}
       {!scenes.length && <Alert tone="warn">Include at least one scene to make a cut.</Alert>}
 
+      {!localOnly && <RenderHistory key={project.id} projectId={project.id} disabled={busy} />}
+
       <div className="cut-main">
         <aside className="cut-bin" aria-label="Scene bin">
           <div className="cut-bin-heading"><h3>Scenes</h3><span className="meta">{sequence.length}</span></div>
@@ -440,6 +449,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
           <div className="cut-screen" data-format={format}>
             {resultUrl && mic.state === 'idle' ? <video ref={preview} src={resultUrl} controls playsInline
               onLoadedMetadata={e => { e.currentTarget.currentTime = cursor / FPS; }}
+              onPlaying={() => setPlayState('played')} onError={() => setPlayState('error')}
               onTimeUpdate={e => {
                 const at = Math.round(e.currentTarget.currentTime * FPS);
                 setCursor(at);
@@ -459,10 +469,13 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
               disabled={busy || sceneIndex < 0 || sceneIndex >= scenes.length - 1} onClick={() => select(scenes[sceneIndex + 1].shot.shot_number)}><SkipForward size={19} aria-hidden /></button>
           </div>
           {!resultUrl && <p className="cut-preview-hint">{shot?.broll?.trim() || "Render the cut to preview picture and voice together."}</p>}
-          {result && <div className="flex flex-wrap gap-2">
-            <button className="btn" onClick={() => saveBlob(result.zip, project.working_slug + '-' + format + '-cut.zip')}>Download video and captions</button>
-            {result.video && <button className="btn" disabled={busy} onClick={() => onPublish(result.video!)}>Use in Prepare post</button>}
-          </div>}
+          {result ? result.video ? <FinalCutReview key={renderRevision.current + ':' + playState}
+            gaps={finalGaps} playState={playState} busy={busy} onHandoff={() => onPublish(result.video!)}
+            onDownload={() => saveBlob(result.zip, project.working_slug + '-' + format + '-cut.zip')} />
+            : <button className="btn" onClick={() => saveBlob(result.zip, project.working_slug + '-' + format + '-rough.zip')}>
+              Download rough cut
+            </button> : <p id="final-cut-review" tabIndex={-1} className="meta">Render a cut to start final review. Download remains available after rendering.</p>}
+
         </div>
 
         {shot && current && number !== undefined && <aside className="cut-inspector" aria-label="Selected scene script and controls">
@@ -475,13 +488,20 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
           <div className="cut-tools" key={'scene-resources-' + number}>
             <CommonsSearch projectId={project.id} disabled={busy} replacing={!!shot.media_asset} inline
               onStage={title => onStageVisual(number, title)} />
+            <label className="block">
+              <span className="label">Credit for a new upload</span>
+              <input className="field" maxLength={300} value={uploadCredit} onChange={e => setUploadCredit(e.target.value)}
+                placeholder="Creator, source and licence (or your own work)" />
+            </label>
+            {shot.media_asset && !shot.media_asset.source_credit?.trim() &&
+              <p className="meta">To add a missing credit to this visual, upload it again with its credit.</p>}
             <label className="btn-text cursor-pointer focus-within:outline focus-within:outline-2 focus-within:outline-accent">
               {shot.media_asset ? 'Replace with an upload' : 'Upload a visual'}
               <input type="file" aria-label="Upload scene visual" className="sr-only" disabled={busy}
                 accept="image/png,image/jpeg,image/webp" onChange={e => {
                   const file = e.currentTarget.files?.[0];
                   e.currentTarget.value = '';
-                  if (file) onUploadVisual(number, file);
+                  if (file) onUploadVisual(number, file, uploadCredit.trim() || undefined);
                 }} />
             </label>
             {shot.media_asset?.source_credit && <p className="meta break-words">{shot.media_asset.source_credit}</p>}
