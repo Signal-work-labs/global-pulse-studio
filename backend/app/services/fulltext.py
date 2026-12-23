@@ -7,7 +7,7 @@ aren't retried on every request.
 """
 import asyncio
 import logging
-from typing import Iterable, List, Optional
+from typing import Callable, Iterable, List, Optional
 
 import httpx
 from bs4 import BeautifulSoup
@@ -68,9 +68,14 @@ async def fetch_page_text(client: httpx.AsyncClient, url: str) -> str:
     return text
 
 
-def web_client() -> httpx.AsyncClient:
+def web_client(*, url_guard: Callable[[str], None] | None = None) -> httpx.AsyncClient:
     """HTTP client for fetching third-party pages: same internal-address blocking as feed scans."""
+    async def check(request: httpx.Request) -> None:
+        if url_guard:
+            url_guard(str(request.url))
+
     return public_client(
+        event_hooks={"request": [check]} if url_guard else None,
         timeout=FETCH_TIMEOUT_SECONDS,
         follow_redirects=True,
         headers={"User-Agent": settings.USER_AGENT},

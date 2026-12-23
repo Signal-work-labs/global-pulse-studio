@@ -57,7 +57,7 @@ export const Reports: React.FC<Props> = ({ projectId, topic, onAdded }) => {
         <ul className="divide-y divide-line text-sm">
           {articles.map((r) => (
             <li key={r.id} className="py-2">
-              {r.url ? <Ext href={r.url}>{r.title}</Ext> : r.title} <span className="text-muted">{[r.outlet, r.published_at].filter(Boolean).join(', ')}{r.words > 0 ? `, ${plural(r.words, 'word')}` : ''}</span>
+              {r.url ? <Ext href={r.url}>{r.title}</Ext> : r.title} <span className="text-muted">{[r.outlet, r.published_at, r.publisher_kind === 'official' ? 'Official publisher statement' : ''].filter(Boolean).join(', ')}{r.words > 0 ? `, ${plural(r.words, 'word')}` : ''}</span>
             </li>
           ))}
         </ul>

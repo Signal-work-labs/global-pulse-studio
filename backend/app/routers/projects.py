@@ -1217,17 +1217,58 @@ async def find_reports(project_id: str, payload: ReportFind, db: AsyncSession = 
     return await sourcefinder.find_primary_sources(payload.text.replace(scriptwriter.NEEDS_SOURCE, "").strip() or project.title)
 
 
+async def _report_project(project_id: str, request: Request, db: AsyncSession) -> Project:
+    stmt = select(Project).options(selectinload(Project.script)).where(Project.id == project_id, _private_project_scope(request))
+    project = (await db.execute(stmt.execution_options(populate_existing=True))).scalar_one_or_none()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return project
+
+
+def _existing_report(project: Project, url: str) -> dict | None:
+    if project.script:
+        for source in project.script.sources:
+            if source.get("url") == url:
+                return source
+    for i, report in enumerate(project.extra_sources or [], 1):
+        if report["url"] == url:
+            return scriptwriter.extra_source(i, report)
+    return None
+
+
+async def _save_report(project_id: str, request: Request, db: AsyncSession, report: dict, *, reuse: bool = False):
+    # Re-read after networking so another editor's reports are not overwritten.
+    project = await _report_project(project_id, request, db)
+    existing = _existing_report(project, report["url"])
+    if existing:
+        if reuse:
+            return _report_summary(existing)
+        raise HTTPException(status_code=409, detail="This page is already one of the reports.")
+    extra = list(project.extra_sources or [])
+    changed = await db.execute(
+        update(Project).where(Project.id == project_id, Project.updated_at == project.updated_at, _private_project_scope(request))
+        .values(extra_sources=[*extra, report], updated_at=datetime.now(timezone.utc))
+        .execution_options(synchronize_session=False)
+    )
+    if changed.rowcount != 1:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="The project changed while the report was being read. Retry to keep both edits.")
+    source = scriptwriter.extra_source(len(extra) + 1, report)
+    if project.script:
+        source = scriptwriter.extra_source(scriptwriter.next_extra_id(project.script.sources), report)
+        project.script.sources = [*project.script.sources, source]
+    await _commit_script(db)
+    return _report_summary(source)
+
+
 @router.post("/{project_id}/sources", status_code=status.HTTP_201_CREATED)
 async def add_report(project_id: str, payload: ReportAdd, request: Request, db: AsyncSession = Depends(get_db)):
     """Read a web page and add it as a report the script can cite (W1, W2, ...). Also added to the current script, if any."""
-    stmt = select(Project).options(selectinload(Project.script)).where(Project.id == project_id)
-    project = (await db.execute(stmt)).scalar_one_or_none()
-    if not project:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
+    project = await _report_project(project_id, request, db)
     url = str(payload.url)
-    extra = list(project.extra_sources or [])
-    if any(e["url"] == url for e in extra) or (project.script and any(s.get("url") == url for s in project.script.sources)):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This page is already one of the reports.")
+    if _existing_report(project, url):
+        raise HTTPException(status_code=409, detail="This page is already one of the reports.")
+    await db.rollback()  # do not hold the read transaction during a remote fetch
     try:
         async with web_client() as client:
             text = await fetch_page_text(client, url)
@@ -1240,17 +1281,56 @@ async def add_report(project_id: str, payload: ReportAdd, request: Request, db: 
     host = (urlparse(url).hostname or url).removeprefix("www.")
     report = {
         "url": url, "title": payload.title or host, "outlet": host, "published_at": "",
-        "text": text[: scriptwriter.MAX_SOURCE_CHARS], "added_by": auth.session_email(request),
+        "text": text[:scriptwriter.MAX_SOURCE_CHARS], "added_by": auth.session_email(request),
     }
-    project.extra_sources = [*extra, report]
-    source = scriptwriter.extra_source(len(extra) + 1, report)
-    if project.script:
-        # The script keeps the list it was written from; the new report gets the next free W number there.
-        source = scriptwriter.extra_source(scriptwriter.next_extra_id(project.script.sources), report)
-        project.script.sources = [*project.script.sources, source]
-    await _touch(db, project_id)
-    await _commit_script(db)
-    return _report_summary(source)
+    return await _save_report(project_id, request, db, report)
+
+
+@router.post("/{project_id}/sources/publisher-lead")
+async def import_publisher_lead(project_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """Fetch the stored official publisher link, never a caller-supplied URL. This is evidence, not a verdict."""
+    from app.routers.research_inbox import INDIA_SOURCES, canonical, india_canonical
+
+    project = await _report_project(project_id, request, db)
+    lead = dict(project.lead_provenance or {})
+    if not project_id.startswith("lead-") or project.owner_email != auth.session_email(request) or not lead:
+        raise HTTPException(status_code=404, detail="No original publisher lead for this private project.")
+    source_kind, url = lead.get("source"), lead.get("url")
+    if not isinstance(source_kind, str) or not isinstance(url, str):
+        raise HTTPException(status_code=422, detail="The original publisher link is not eligible for import.")
+    normalize = india_canonical if source_kind in INDIA_SOURCES else canonical
+    if normalize(source_kind, url) != (source_kind, url):
+        raise HTTPException(status_code=422, detail="The original publisher link is not eligible for import.")
+    existing = _existing_report(project, url)
+    if existing:
+        return _report_summary(existing)
+
+    # The guard is run by httpx before the first request AND each redirect. Only
+    # equivalent canonical publisher links can be fetched or credited as this source.
+    def guard(candidate: str) -> None:
+        try:
+            matches = normalize(source_kind, candidate) == (source_kind, url)
+        except (HTTPException, ValueError, TypeError):
+            matches = False
+        if not matches:
+            raise ValueError("Publisher redirected away from this source.")
+
+    await db.rollback()
+    try:
+        async with web_client(url_guard=guard) as client:
+            text = await fetch_page_text(client, url)
+        if len(text.strip()) < 200:
+            raise ValueError("Insufficient readable publisher text.")
+    except Exception:
+        raise HTTPException(status_code=422, detail="Couldn't read the original publisher page. Open it to inspect the evidence, or add another public report. Nothing was added.") from None
+    host = (urlparse(url).hostname or url).removeprefix("www.")
+    report = {
+        "url": url, "title": lead.get("title") or host, "outlet": host,
+        "published_at": lead.get("publisher_date") or lead.get("published_at") or "",
+        "publisher_kind": "official", "text": text[:scriptwriter.MAX_SOURCE_CHARS],
+        "added_by": auth.session_email(request),
+    }
+    return await _save_report(project_id, request, db, report, reuse=True)
 
 
 @router.post("/{project_id}/script/extend", response_model=ScriptResponse)

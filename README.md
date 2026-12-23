@@ -86,6 +86,9 @@ echo 'GPS_FACTCHECK_API_KEY=your-key' >> backend/.env
 ```
 Without a key the app still works; the fact-check panel explains how to enable it.
 
+### Bring official evidence into a story
+When a private project starts from an India lead, open **Research → Editorial brief → Attach original report**. Studio reads the exact official publisher page and saves its accessible text and original title/date as a report for the script writer. Repeated clicks reopen the same report, and redirects away from the chosen publication are rejected. If the page cannot be read, no report or verdict is created; inspect the original or add another public report. Even a saved official report is an attributed institutional statement, not independent verification.
+
 ### Optional: Write Cited Narration Scripts (Gemini)
 The Script screen can write a full narration script from the event's reports and your claims. Every factual line must cite one of those sources; citations are verified in code and unsupported lines are flagged `[NEEDS SOURCE]`. Get a key from [Google AI Studio](https://aistudio.google.com/apikey), then:
 ```bash

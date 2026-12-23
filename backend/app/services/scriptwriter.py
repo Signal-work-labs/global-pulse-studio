@@ -113,6 +113,7 @@ def extra_source(n: int, report: Dict[str, Any]) -> Dict[str, Any]:
         "id": f"W{n}", "kind": "article", "title": report.get("title") or report["url"], "outlet": report.get("outlet") or "",
         "governance_type": None, "url": report["url"], "published_at": report.get("published_at") or "",
         "text": (report.get("text") or "")[:MAX_SOURCE_CHARS], "full_text": True,
+        **({"publisher_kind": "official"} if report.get("publisher_kind") == "official" else {}),
     }
 
 
@@ -164,7 +165,8 @@ def build_prompt(
     lines += ["", "SOURCES:"]
     for s in sources:
         if s["kind"] == "article":
-            lines.append(f"[{s['id']}] {s['outlet']}, {s['published_at']}: {s['title']}\n    {s['text']}")
+            attribution = " (official publisher statement; attribute explicitly, not independent verification)" if s.get("publisher_kind") == "official" else ""
+            lines.append(f"[{s['id']}] {s['outlet']}, {s['published_at']}: {s['title']}{attribution}\n    {s['text']}")
         else:
             note = f" (creator note: {s['note']})" if s["note"] else ""
             lines.append(f"[{s['id']}] CLAIM, status={s['status']}: {s['text']}{note}")
@@ -276,7 +278,8 @@ def build_extend_prompt(content: Dict[str, Any], sources: List[Dict[str, Any]], 
     lines += ["", "SOURCES:"]
     for s in sources:
         if s["kind"] == "article":
-            lines.append(f"[{s['id']}] {s.get('outlet')}, {s.get('published_at') or 'undated'}: {s.get('title')}\n    {s.get('text') or ''}")
+            attribution = " (official publisher statement; attribute explicitly, not independent verification)" if s.get("publisher_kind") == "official" else ""
+            lines.append(f"[{s['id']}] {s.get('outlet')}, {s.get('published_at') or 'undated'}: {s.get('title')}{attribution}\n    {s.get('text') or ''}")
         else:
             lines.append(f"[{s['id']}] CLAIM, status={s.get('status')}: {s.get('text')}")
     return "\n".join(lines)
@@ -325,7 +328,9 @@ def build_suggest_prompt(beat: Dict[str, Any], sources: List[Dict[str, Any]]) ->
     if support:
         lines.append(f"CHECK RESULT: {support.get('verdict')}. {support.get('explanation') or ''} {support.get('numerical_warning') or ''}".strip())
     lines += ["", "SOURCES:"]
-    lines += [f"[{s['id']}] {s.get('outlet') or 'Claim ledger'}: {s.get('title') or ''}\n{s.get('text') or ''}" for s in sources]
+    for s in sources:
+        attribution = " (official publisher statement; attribute explicitly, not independent verification)" if s.get("publisher_kind") == "official" else ""
+        lines.append(f"[{s['id']}] {s.get('outlet') or 'Claim ledger'}: {s.get('title') or ''}{attribution}\n{s.get('text') or ''}")
     return "\n".join(lines)
 
 

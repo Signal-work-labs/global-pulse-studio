@@ -287,6 +287,7 @@ export interface ScriptSource {
   status?: ClaimStatus;
   archive_url?: string;
   full_text?: boolean;
+  publisher_kind?: 'official';
   // Correction watch: whether the report changed since the script was written.
   watch?: { checked_at: string; status: 'unchanged' | 'changed' | 'gone' | 'unreachable'; removed: string[]; correction: string | null };
 }
