@@ -5,12 +5,13 @@ import { RecordingDesk } from './RecordingDesk';
 import './cutWorkspace.css';
 import { api } from '../../api/client';
 import { NarrationScript, ProductionShot, Project, ProjectProductionPackage } from '../../types';
-import { CutScene, FPS, frameLabel, kitVideo, layoutVoiceover, narrationSeconds, sceneAtFrame, sceneReadiness, sceneScript, timelineTicks, MAX_TAKE, MAX_TAKE_SECONDS, moveScene, toVoiceWav, VideoFormat, videoFormats } from '../../voiceover';
+import { CutScene, FPS, frameLabel, kitVideo, kitCaptionGuide, layoutVoiceover, narrationSeconds, sceneAtFrame, sceneReadiness, sceneScript, timelineTicks, MAX_TAKE, MAX_TAKE_SECONDS, moveScene, toVoiceWav, VideoFormat, videoFormats } from '../../voiceover';
 import { Alert, saveBlob } from '../ui';
 import { Verdict } from '../Verdict';
 import { CommonsSearch } from './CommonsSearch';
 import { useMicrophone } from './useMicrophone';
 import { FinalCutReview } from './FinalCutReview';
+import { parseCaptionGuide, type CaptionCue } from '../../captions';
 import { RenderHistory } from './RenderHistory';
 import { TakeLevelCheck } from './TakeLevelCheck';
 import { reviewGaps } from '../../finalReview';
@@ -129,7 +130,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
   const [working, setWorking] = useState('');
   const [error, setError] = useState('');
   const [playback, setPlayback] = useState(emptyPlayback);
-  const [result, setResult] = useState<{ zip: Blob; video?: File }>();
+  const [result, setResult] = useState<{ zip: Blob; video?: File; captionCues?: CaptionCue[]; captionError?: string }>();
   const selectedButton = useRef<HTMLButtonElement | null>(null);
   const rail = useRef<HTMLDivElement | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
@@ -344,7 +345,11 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
       setResult({ zip });
       const mp4 = await kitVideo(zip, format, count > 0);
       if (revision !== renderRevision.current) return;
-      setResult({ zip, video: new File([mp4], `${project.working_slug}-${format}-cut.mp4`, { type: 'video/mp4' }) });
+      let captionCues: CaptionCue[] | undefined, captionError: string | undefined;
+      try { captionCues = parseCaptionGuide(await kitCaptionGuide(zip)); }
+      catch (e) { captionError = e instanceof Error ? e.message : 'Could not read the caption guide.'; }
+      if (revision !== renderRevision.current) return;
+      setResult({ zip, video: new File([mp4], `${project.working_slug}-${format}-cut.mp4`, { type: 'video/mp4' }), captionCues, captionError });
     } catch (e) { if (revision === renderRevision.current) setError(e instanceof Error ? e.message : 'Couldn’t render the video.'); }
     finally { setWorking(''); }
   };
@@ -496,8 +501,15 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
               disabled={busy || sceneIndex < 0 || sceneIndex >= scenes.length - 1} onClick={() => select(scenes[sceneIndex + 1].shot.shot_number)}><SkipForward size={19} aria-hidden /></button>
           </div>
           {!resultUrl && <p className="cut-preview-hint">{shot?.broll?.trim() || "Render the cut to preview picture and voice together."}</p>}
-          {result ? result.video ? <FinalCutReview key={renderRevision.current + ':' + playback.state}
+          {result ? result.video ? <FinalCutReview key={renderRevision.current}
             gaps={finalGaps} playback={playback} busy={busy}
+            captionCues={result.captionCues} captionError={result.captionError}
+            captionFilename={project.working_slug + '-' + format + '-captions.srt'}
+            onSeekCaption={seconds => {
+              if (!preview.current) return;
+              preview.current.currentTime = Math.min(seconds, preview.current.duration || seconds);
+              preview.current.play().catch(() => setCutNotice('Use the video player’s Play button to listen to the cue.'));
+            }}
             onResumeReview={() => {
               if (!preview.current) return;
               preview.current.currentTime = playback.nextUnplayed;

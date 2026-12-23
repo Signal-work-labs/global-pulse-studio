@@ -94,6 +94,7 @@ async def test_recording_kit_real_route_downloads_portrait_and_matching_cues(cli
         assert set(archive.namelist()) == {"silent-short.mp4", "recording-script.txt", "caption-guide.srt", "youtube-description.txt"}
         assert "00:00:00.000–00:00:01.600 · Shot 1" in archive.read("recording-script.txt").decode()
         assert "Read the second line." in archive.read("recording-script.txt").decode()
+        assert archive.getinfo("caption-guide.srt").compress_type == zipfile.ZIP_STORED
         assert "00:00:01,600 -->" in archive.read("caption-guide.srt").decode()
         assert "Example image credit" in archive.read("youtube-description.txt").decode()
         assert "/asset.png" not in archive.read("youtube-description.txt").decode()
