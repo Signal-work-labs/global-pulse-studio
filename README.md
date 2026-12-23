@@ -100,6 +100,9 @@ A script can only be as long as its reports allow: two short reports won't fill 
 - On a line that needs a source, **Find a source** searches for one and **Add and cite** attaches it. On a weak line, **Suggest a fix** proposes a wording its sources support, for you to review and save.
 - **Check unchecked lines** checks only new and edited lines.
 
+### Triage Indian research leads
+From **Discover → India research inbox**, search publisher titles across all saved leads, filter RBI / SEBI / ISRO and page through results, newest collected first. Use **Story drafts** to resume projects already started from a lead, including reviewed leads. **Mark reviewed** only changes the inbox review state; it does not verify a claim, delete the draft or publish anything. Open the official publisher link and confirm the evidence before scripting.
+
 ### Edit and narrate a video cut
 
 Open **Script → Timeline**. Use the scene bin or either track to select a scene. The monitor shows its staged visual or the rendered cut. The inspector shows the exact narration, timing and sources; copy a scene's narration, open the exact line for editing, or download **Scene scripts** for all included scenes in the current cut order. Under **Scene timing and order**, move a scene, leave it out, or change its length. Restore omitted scenes from the scene bin. Cut edits do not alter the script or source links. **Short** makes a 1080 × 1920 cut up to 3 minutes / 24 scenes. **Long-form** makes a 1920 × 1080 cut up to 15 minutes / 80 scenes. Both limits include the five-second credit slate.
