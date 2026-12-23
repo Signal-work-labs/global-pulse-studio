@@ -10,6 +10,7 @@ import { CommonsSearch } from './CommonsSearch';
 import { useMicrophone } from './useMicrophone';
 import { FinalCutReview } from './FinalCutReview';
 import { RenderHistory } from './RenderHistory';
+import { TakeLevelCheck } from './TakeLevelCheck';
 import { reviewGaps } from '../../finalReview';
 import { changedSourceIds, hasChangedSource } from '../../trust';
 
@@ -541,6 +542,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
             {take && <>
               {takeUrl && mic.state === 'idle' && <audio ref={audio} key={takeUrl} src={takeUrl} controls preload="metadata" className="w-full max-w-xs" aria-label="Preview scene take" />}
               {current.take > current.planned && <p className="meta">This take extends the scene by {((current.take - current.planned) / FPS).toFixed(1)} s.</p>}
+              <TakeLevelCheck file={take.file} busy={busy} />
               <details>
                 <summary className="min-h-[44px] cursor-pointer text-sm font-semibold">Trim silence</summary>
                 <div className="flex flex-wrap items-end gap-3">
