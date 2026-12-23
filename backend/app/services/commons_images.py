@@ -122,7 +122,7 @@ def _verify(body, mime):
     from PIL import Image
 
     try:
-        with Image.open(io.BytesIO(body)) as image:
+        with Image.open(io.BytesIO(body), formats=[EXT[mime][0]]) as image:
             if (image.format != EXT[mime][0] or image.width * image.height > MAX_PIXELS
                     or getattr(image, "is_animated", False)):
                 raise CandidateError("This file is not a supported still image.")

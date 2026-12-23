@@ -2250,7 +2250,11 @@ def _checked_image(body: bytes, content_type: str) -> tuple[int, int]:
     from PIL import Image
 
     try:
-        with Image.open(io.BytesIO(body)) as image:
+        expected = IMAGE_FORMATS.get(content_type)
+        if not expected:
+            raise ValueError("Unsupported image format.")
+        # Restrict the decoder before it parses an untrusted header.
+        with Image.open(io.BytesIO(body), formats=[expected]) as image:
             width, height = image.size
             if (image.format != IMAGE_FORMATS.get(content_type) or width * height > IMAGE_MAX_PIXELS
                     or getattr(image, "is_animated", False)):

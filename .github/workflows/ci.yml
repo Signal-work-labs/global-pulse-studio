@@ -81,10 +81,10 @@ jobs:
           python -m venv "$RUNNER_TEMP/pulse-audit"
           "$RUNNER_TEMP/pulse-audit/bin/python" -m pip install pip-audit==2.10.1
           "$RUNNER_TEMP/pulse-audit/bin/pip-audit" --strict --no-deps --disable-pip -r backend/requirements.txt
-      - name: Audit npm lock (high and critical findings fail)
+      - name: Audit npm lock (moderate, high and critical findings fail)
         working-directory: frontend
         if: ${{ !cancelled() }}
-        run: npm audit --package-lock-only --audit-level=high
+        run: npm audit --package-lock-only --audit-level=moderate
 
   candidate-image:
     runs-on: ubuntu-24.04
