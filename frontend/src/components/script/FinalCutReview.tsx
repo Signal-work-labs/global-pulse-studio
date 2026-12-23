@@ -14,13 +14,15 @@ interface Props {
   captionCues?: CaptionCue[];
   captionError?: string;
   captionFilename: string;
+  videoDuration: number;
+  readPlayhead: () => number;
   onSeekCaption: (time: number) => void;
 }
 
 const list = (numbers: number[]) => numbers.slice(0, 12).join(', ') +
   (numbers.length > 12 ? ` and ${numbers.length - 12} more` : '');
 
-export const FinalCutReview: React.FC<Props> = ({ gaps, playback, busy, onHandoff, onDownload, onResumeReview, captionCues, captionError, captionFilename, onSeekCaption }) => {
+export const FinalCutReview: React.FC<Props> = ({ gaps, playback, busy, onHandoff, onDownload, onResumeReview, captionCues, captionError, captionFilename, videoDuration, readPlayhead, onSeekCaption }) => {
   const [checked, setChecked] = useState<Partial<Record<typeof confirmations[number], boolean>>>({});
   const [unsavedCaptionEdits, setUnsavedCaptionEdits] = useState(false);
   useEffect(() => { if (playback.state !== 'complete') setChecked({}); }, [playback.state]);
@@ -48,7 +50,7 @@ export const FinalCutReview: React.FC<Props> = ({ gaps, playback, busy, onHandof
       {playback.state !== 'complete' && playback.state !== 'error' &&
         <button className="btn min-h-[44px]" disabled={busy} onClick={onResumeReview}>{playback.state === 'waiting' ? 'Watch from start' : 'Continue at unreviewed section'}</button>}
     </div>
-    {captionCues?.length ? <CaptionReview cues={captionCues} filename={captionFilename} busy={busy}
+    {captionCues?.length ? <CaptionReview cues={captionCues} filename={captionFilename} busy={busy} duration={videoDuration} readPlayhead={readPlayhead}
       onSeek={onSeekCaption}
       onChanged={changed => { setUnsavedCaptionEdits(changed); setChecked(all => ({ ...all, captions: false })); }}
       onDownloaded={() => setUnsavedCaptionEdits(false)} />
