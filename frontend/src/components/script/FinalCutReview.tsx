@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { confirmations, finalCutReady, reviewGaps } from '../../finalReview';
 import type { PlaybackProgress } from '../../playbackReview';
+import type { CaptionCue } from '../../captions';
+import { CaptionReview } from './CaptionReview';
 
 interface Props {
   gaps: ReturnType<typeof reviewGaps>;
@@ -9,14 +11,20 @@ interface Props {
   busy: boolean;
   onHandoff: () => void;
   onDownload: () => void;
+  captionCues?: CaptionCue[];
+  captionError?: string;
+  captionFilename: string;
+  onSeekCaption: (time: number) => void;
 }
 
 const list = (numbers: number[]) => numbers.slice(0, 12).join(', ') +
   (numbers.length > 12 ? ` and ${numbers.length - 12} more` : '');
 
-export const FinalCutReview: React.FC<Props> = ({ gaps, playback, busy, onHandoff, onDownload, onResumeReview }) => {
+export const FinalCutReview: React.FC<Props> = ({ gaps, playback, busy, onHandoff, onDownload, onResumeReview, captionCues, captionError, captionFilename, onSeekCaption }) => {
   const [checked, setChecked] = useState<Partial<Record<typeof confirmations[number], boolean>>>({});
-  const ready = !busy && finalCutReady(gaps, playback.state, checked);
+  const [unsavedCaptionEdits, setUnsavedCaptionEdits] = useState(false);
+  useEffect(() => { if (playback.state !== 'complete') setChecked({}); }, [playback.state]);
+  const ready = !busy && !unsavedCaptionEdits && finalCutReady(gaps, playback.state, checked);
   const labels = {
     listen: 'I played the whole cut and checked that each scene’s audio or intentional silence is right.',
     captions: 'I compared the captions to the actual voice (or checked that a silent cut is intentional).',
@@ -40,10 +48,16 @@ export const FinalCutReview: React.FC<Props> = ({ gaps, playback, busy, onHandof
       {playback.state !== 'complete' && playback.state !== 'error' &&
         <button className="btn min-h-[44px]" disabled={busy} onClick={onResumeReview}>{playback.state === 'waiting' ? 'Watch from start' : 'Continue at unreviewed section'}</button>}
     </div>
+    {captionCues?.length ? <CaptionReview cues={captionCues} filename={captionFilename} busy={busy}
+      onSeek={onSeekCaption}
+      onChanged={changed => { setUnsavedCaptionEdits(changed); setChecked(all => ({ ...all, captions: false })); }}
+      onDownloaded={() => setUnsavedCaptionEdits(false)} />
+      : captionError && <p className="meta">{captionError} You can still download the original rough kit for manual review.</p>}
+    {unsavedCaptionEdits && <p role="status" className="meta">Download the corrected SRT, then confirm the captions below before preparing a post.</p>}
     <fieldset className="space-y-2" disabled={busy || playback.state !== 'complete'}>
       <legend className="label">Your review</legend>
       {confirmations.map(key => <label key={key} className="flex min-h-[44px] items-center gap-2 text-sm">
-        <input type="checkbox" checked={!!checked[key]} onChange={e => setChecked(all => ({ ...all, [key]: e.target.checked }))} />{labels[key]}
+        <input type="checkbox" checked={!!checked[key]} disabled={key === 'captions' && unsavedCaptionEdits} onChange={e => setChecked(all => ({ ...all, [key]: e.target.checked }))} />{labels[key]}
       </label>)}
     </fieldset>
     <div className="flex flex-wrap gap-2">

@@ -475,7 +475,7 @@ def render_zip(plan, language: str, takes: dict[int, bytes] | None = None, *,
         with zipfile.ZipFile(result, "w", compression=zipfile.ZIP_DEFLATED) as kit:
             kit.write(video, video.name, compress_type=zipfile.ZIP_STORED)
             kit.writestr("recording-script.txt", read)
-            kit.writestr("caption-guide.srt", srt)
+            kit.writestr("caption-guide.srt", srt, compress_type=zipfile.ZIP_STORED)
             kit.writestr("youtube-description.txt", desc)
             if post_drafts:
                 kit.writestr("post-drafts.json", json.dumps(post_drafts, ensure_ascii=False, indent=2))

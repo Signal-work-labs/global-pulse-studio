@@ -63,8 +63,8 @@ export async function toVoiceWav(input: Blob, startSeconds = 0, trimEndSeconds =
   return { wav: monoWav(channels, audio.sampleRate, first, last), seconds: (last - first) / audio.sampleRate };
 }
 
-/** The app ZIP writes the MP4 uncompressed; read only that known entry, not arbitrary archives. */
-export async function kitVideo(kit: Blob, format: VideoFormat = 'short', narrated = true): Promise<Blob> {
+/** Read only known, stored entries in a recording kit produced by Studio. */
+async function storedKitEntry(kit: Blob, expected: string, type: string, maxBytes: number): Promise<Blob | undefined> {
   let offset = 0;
   for (let entry = 0; entry < 8 && offset + 30 <= kit.size; entry++) {
     const head = new DataView(await kit.slice(offset, offset + 30).arrayBuffer());
@@ -72,14 +72,28 @@ export async function kitVideo(kit: Blob, format: VideoFormat = 'short', narrate
     const size = head.getUint32(18, true);
     const nameLen = head.getUint16(26, true);
     const start = offset + 30 + nameLen + head.getUint16(28, true);
-    if (nameLen > 512 || start + size > kit.size) break;
+    if (!nameLen || nameLen > 512 || start + size > kit.size) break;
     const name = await kit.slice(offset + 30, offset + 30 + nameLen).text();
-    if (name === `${narrated ? "narrated" : "silent"}-${format}.mp4` && head.getUint16(8, true) === 0 && size > 0) {
-      return kit.slice(start, start + size, 'video/mp4');
+    if (name === expected) {
+      return head.getUint16(8, true) === 0 && size > 0 && size <= maxBytes
+        ? kit.slice(start, start + size, type) : undefined;
     }
     offset = start + size;
   }
+}
+
+/** The app ZIP writes the MP4 uncompressed; do not extract arbitrary archives. */
+export async function kitVideo(kit: Blob, format: VideoFormat = 'short', narrated = true): Promise<Blob> {
+  const video = await storedKitEntry(kit, `${narrated ? "narrated" : "silent"}-${format}.mp4`, 'video/mp4', kit.size);
+  if (video) return video;
   throw new Error('Couldn’t open the video preview. Download the recording kit and open the MP4 inside it.');
+}
+
+/** New kits store the small caption guide uncompressed; old kits remain downloadable. */
+export async function kitCaptionGuide(kit: Blob): Promise<string> {
+  const guide = await storedKitEntry(kit, 'caption-guide.srt', 'text/plain;charset=utf-8', 512 * 1024);
+  if (!guide) throw new Error('No editable caption guide in this render. Download the recording kit or render again.');
+  return new TextDecoder('utf-8', { fatal: true }).decode(await guide.arrayBuffer());
 }
 
 
