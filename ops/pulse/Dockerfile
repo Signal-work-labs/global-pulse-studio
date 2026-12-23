@@ -5,14 +5,14 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+FROM python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc
+RUN apk upgrade --no-cache && apk add --no-cache ffmpeg fribidi
 WORKDIR /app/backend
 COPY backend/requirements.txt .
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt && pip check
 COPY backend/app/ ./app/
 COPY --from=web /web/dist /app/frontend/dist
-RUN useradd -m app && mkdir -p /data media_uploads && chown app /data media_uploads
+RUN adduser -D app && mkdir -p /data media_uploads && chown app /data media_uploads
 USER app
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]

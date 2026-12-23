@@ -24,7 +24,7 @@ Dependabot version updates are configured for Python, npm, Docker and GitHub
 Actions. They create reviewable PRs once this configuration reaches the
 default branch; security-alert/automatic-security-update settings are separate.
 No automatic merge is configured. Check lock consistency after each update.
-The Debian OS packages still resolve during image build; the image scanner
+The Alpine OS packages are upgraded and resolved during image build; the image scanner
 checks the installed packages rather than assuming they are safe.
 
 Review green results for the exact PR head before merging. These jobs do not
@@ -43,3 +43,20 @@ These constraints reduce exposure; they are not a dependency patch.
 Do not ignore the advisory or downgrade to an older vulnerable release.
 Update the hash-locked dependency when the official fixed release ships,
 then rerun the full CI suite.
+
+
+## Runtime base comparison (2026-12-23)
+
+The previous Debian-based candidate returned 86 distinct high/critical CVE
+identifiers (333 package/advisory matches) on each architecture. An isolated
+ARM64 candidate built from the official Python 3.12 Alpine digest with Alpine
+upgrades and FFmpeg 9.1 returned 13 distinct high-risk CVEs (83 matches) in the
+same Grype release, no critical matches, and no reported fixed versions for
+those remaining advisories. This is a reduction, not proof of security.
+Check both architectures independently. All 367 backend tests passed in the
+Alpine candidate as non-root with networking disabled and adequate test scratch
+space; the bundled Hindi render toolchain was available. The runtime continues
+to use UID/GID 1000. CI now tests the actual candidate on both architectures,
+not only the host's Debian-based Python environment. Keep high/critical
+scans and Python audit blocking; no exceptions. Do not deploy before all
+checks and the persistent-volume compatibility preflight pass.

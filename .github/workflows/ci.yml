@@ -105,7 +105,21 @@ jobs:
           rev="$(git rev-parse HEAD)"
           bash ops/pulse/build-image.sh "$rev"
           printf 'image=pulse-web:reviewed-%s\n' "${rev:0:12}" >> "$GITHUB_OUTPUT"
+      - name: Exercise the actual candidate runtime (including FFmpeg and Hindi)
+        env:
+          CANDIDATE_IMAGE: ${{ steps.build.outputs.image }}
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/pulse-runtime.XXXXXX")"
+          chmod 1777 "$scratch"
+          docker run --rm --network none --cap-drop=ALL --security-opt=no-new-privileges \
+            --env GPS_DATABASE_URL='sqlite+aiosqlite:///:memory:' --env PYTHONDONTWRITEBYTECODE=1 \
+            --mount "type=bind,source=$scratch,target=/tmp" \
+            --mount "type=bind,source=$PWD/backend/tests,target=/app/backend/tests,readonly" \
+            --mount "type=bind,source=$PWD/scripts/india_story_preview.py,target=/app/scripts/india_story_preview.py,readonly" \
+            --entrypoint python "$CANDIDATE_IMAGE" -c 'import os; from app.services.render import toolchain_status; s=toolchain_status(); assert os.getuid()==1000 and os.getgid()==1000 and s["available"] and s["hindi_text"], s; import pytest; raise SystemExit(pytest.main(["-q", "-rs", "-p", "no:cacheprovider", "--junitxml=/tmp/pulse-tests.xml", "tests"]))'
+          python3 -c 'import sys, xml.etree.ElementTree as E; assert not E.parse(sys.argv[1]).findall(".//testcase/skipped"), "Candidate runtime skipped tests"' "$scratch/pulse-tests.xml"
       - name: Scan candidate image for high and critical vulnerabilities
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           image: ${{ steps.build.outputs.image }}
