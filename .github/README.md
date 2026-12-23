@@ -1,7 +1,8 @@
 # PR and main-branch validation
 
 The CI workflow runs on pull requests and pushes to main, with a manual rerun
-option. It uses read-only repository permissions, pinned GitHub-owned actions,
+option and a weekly scheduled recheck for newly disclosed advisories. It uses
+read-only repository permissions, commit-pinned actions,
 no production credentials, and disposable runner state.
 
 - **backend:** install the hashed Python lock, check dependency consistency, and
@@ -14,7 +15,17 @@ no production credentials, and disposable runner state.
   The audit checks known advisories; it cannot prove that dependencies are safe.
 - **candidate-image:** build the exact tested Git revision using
   `ops/pulse/build-image.sh`, and smoke-import the application as a non-root user
-  with networking disabled. No images are published.
+  with networking disabled. Both x64 and ARM64 candidates are built from
+  pinned official multi-architecture base-image digests and the hashed Python
+  lock. Anchore Grype scans each exact candidate, failing on high/critical
+  vulnerabilities whether or not a fix exists. No images are published.
+
+Dependabot version updates are configured for Python, npm, Docker and GitHub
+Actions. They create reviewable PRs once this configuration reaches the
+default branch; security-alert/automatic-security-update settings are separate.
+No automatic merge is configured. Check lock consistency after each update.
+The Debian OS packages still resolve during image build; the image scanner
+checks the installed packages rather than assuming they are safe.
 
 Review green results for the exact PR head before merging. These jobs do not
 deploy, alter GitHub repository settings, or modify the VPS updater. Requiring

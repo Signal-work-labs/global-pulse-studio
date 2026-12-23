@@ -5,6 +5,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '23 2 * * 1'
 
 permissions:
   contents: read
@@ -87,11 +89,29 @@ jobs:
         run: npm audit --package-lock-only --audit-level=moderate
 
   candidate-image:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Build exact commit and smoke import as non-root
-        run: bash ops/pulse/build-image.sh "$(git rev-parse HEAD)"
+        id: build
+        run: |
+          rev="$(git rev-parse HEAD)"
+          bash ops/pulse/build-image.sh "$rev"
+          printf 'image=pulse-web:reviewed-%s\n' "${rev:0:12}" >> "$GITHUB_OUTPUT"
+      - name: Scan candidate image for high and critical vulnerabilities
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: ${{ steps.build.outputs.image }}
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: false
+          output-format: table
+          cache-db: false
+          grype-version: 'v0.122.1'
