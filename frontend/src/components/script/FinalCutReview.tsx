@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { confirmations, finalCutReady, reviewGaps } from '../../finalReview';
+import type { PlaybackProgress } from '../../playbackReview';
 
 interface Props {
   gaps: ReturnType<typeof reviewGaps>;
-  playState: 'waiting' | 'played' | 'error';
+  playback: PlaybackProgress;
+  onResumeReview: () => void;
   busy: boolean;
   onHandoff: () => void;
   onDownload: () => void;
@@ -12,9 +14,9 @@ interface Props {
 const list = (numbers: number[]) => numbers.slice(0, 12).join(', ') +
   (numbers.length > 12 ? ` and ${numbers.length - 12} more` : '');
 
-export const FinalCutReview: React.FC<Props> = ({ gaps, playState, busy, onHandoff, onDownload }) => {
+export const FinalCutReview: React.FC<Props> = ({ gaps, playback, busy, onHandoff, onDownload, onResumeReview }) => {
   const [checked, setChecked] = useState<Partial<Record<typeof confirmations[number], boolean>>>({});
-  const ready = !busy && finalCutReady(gaps, playState, checked);
+  const ready = !busy && finalCutReady(gaps, playback.state, checked);
   const labels = {
     listen: 'I played the whole cut and checked that each scene’s audio or intentional silence is right.',
     captions: 'I compared the captions to the actual voice (or checked that a silent cut is intentional).',
@@ -27,9 +29,18 @@ export const FinalCutReview: React.FC<Props> = ({ gaps, playState, busy, onHando
     {gaps.visuals.length > 0 && <p role="status">Add visuals to scenes {list(gaps.visuals)}. The rough cut can still be downloaded.</p>}
     {gaps.credits.length > 0 && <p role="status">Add media credits to scenes {list(gaps.credits)}. A credit does not prove permission.</p>}
     {gaps.takes.length > 0 && <p className="meta">Scenes without a recorded take: {list(gaps.takes)}. Check that this is intentional.</p>}
-    <p role="status" className="meta">{playState === 'error' ? 'This browser could not play the render. Download and inspect the rough cut or render again.'
-      : playState === 'played' ? 'Playback started. Watch the rest before confirming.' : 'Play the rendered cut above to start review.'}</p>
-    <fieldset className="space-y-2" disabled={busy || playState !== 'played'}>
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm font-semibold">Playback reviewed</span><span className="meta tabular-nums">{playback.percent}%</span>
+      </div>
+      <progress value={playback.percent} max={100} aria-label="Rendered video playback coverage" className="w-full h-2 accent-accent" />
+      <p className="meta">{playback.state === 'error' ? 'This browser could not play the render. Download and inspect the rough cut or render again.'
+        : playback.state === 'complete' ? 'Playback coverage is complete. Confirm your own checks below.'
+        : 'Play the whole render, including credits. Skipping ahead does not count as watched.'}</p>
+      {playback.state !== 'complete' && playback.state !== 'error' &&
+        <button className="btn min-h-[44px]" disabled={busy} onClick={onResumeReview}>{playback.state === 'waiting' ? 'Watch from start' : 'Continue at unreviewed section'}</button>}
+    </div>
+    <fieldset className="space-y-2" disabled={busy || playback.state !== 'complete'}>
       <legend className="label">Your review</legend>
       {confirmations.map(key => <label key={key} className="flex min-h-[44px] items-center gap-2 text-sm">
         <input type="checkbox" checked={!!checked[key]} onChange={e => setChecked(all => ({ ...all, [key]: e.target.checked }))} />{labels[key]}

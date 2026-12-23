@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Copy, FileText, Film, Image, Minus, Plus, SkipBack, SkipForward } from 'lucide-react';
+import { nextRecordingScene } from '../../recordingDesk';
+import { RecordingDesk } from './RecordingDesk';
 import './cutWorkspace.css';
 import { api } from '../../api/client';
 import { NarrationScript, ProductionShot, Project, ProjectProductionPackage } from '../../types';
@@ -10,7 +12,9 @@ import { CommonsSearch } from './CommonsSearch';
 import { useMicrophone } from './useMicrophone';
 import { FinalCutReview } from './FinalCutReview';
 import { RenderHistory } from './RenderHistory';
+import { TakeLevelCheck } from './TakeLevelCheck';
 import { reviewGaps } from '../../finalReview';
+import { emptyPlayback, readPlayback } from '../../playbackReview';
 import { changedSourceIds, hasChangedSource } from '../../trust';
 
 interface Take {
@@ -96,6 +100,8 @@ function audioDuration(file: File) {
 export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg, sceneBusy, onStageVisual, onUploadVisual, onScript, onPublish, onCutChange }) => {
   const zoomSteps = [7, 12, 20, 32, 48];
   const [zoom, setZoom] = useState(2);
+  const [recordingDesk, setRecordingDesk] = useState(false);
+  useEffect(() => { if (!open) setRecordingDesk(false); }, [open]);
   const [cursor, setCursor] = useState(0);
   const [format, setFormat] = useState<VideoFormat>('short');
   const profile = videoFormats[format];
@@ -122,7 +128,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
   const [endTrim, setEndTrim] = useState('0');
   const [working, setWorking] = useState('');
   const [error, setError] = useState('');
-  const [playState, setPlayState] = useState<'waiting' | 'played' | 'error'>('waiting');
+  const [playback, setPlayback] = useState(emptyPlayback);
   const [result, setResult] = useState<{ zip: Blob; video?: File }>();
   const selectedButton = useRef<HTMLButtonElement | null>(null);
   const rail = useRef<HTMLDivElement | null>(null);
@@ -155,11 +161,15 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
   const finalGaps = reviewGaps(selected.map(s => ({ number: s.shot_number, sourceBlocked: blockReason(s, script),
     hasVisual: !!s.media_asset, credit: s.media_asset?.source_credit, hasTake: !!validTake(s) })));
   const missingVisuals = finalGaps.visuals.length;
+  const nextMissing = number === undefined ? undefined : nextRecordingScene(selected.map(s => ({
+    number: s.shot_number, recorded: !!validTake(s), blocked: !!blockReason(s, script),
+  })), number);
   const durationFrames = Math.round(Number(durationText) * FPS);
   const durationOk = Number.isFinite(durationFrames) && durationFrames >= FPS && durationFrames <= maxFrames;
   const cutsChanged = () => {
     renderRevision.current++;
     setResult(undefined);
+    setPlayback(emptyPlayback);
     setDraftStatus('Unsaved timeline changes.');
     setError('');
     onCutChange();
@@ -321,7 +331,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
     finally { setWorking(''); }
   };
   const make = async () => {
-    setError(''); setWorking('Rendering the cut…'); setResult(undefined); setPlayState('waiting');
+    setError(''); setWorking('Rendering the cut…'); setResult(undefined); setPlayback(emptyPlayback);
     const revision = ++renderRevision.current;
     try {
       const files = Object.fromEntries(selected.flatMap(s => {
@@ -399,10 +409,22 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
             new Blob([sceneScript(pkg?.title || project.title, scenes)], { type: 'text/plain;charset=utf-8' }),
             project.working_slug + '-scene-scripts.txt',
           )}><FileText size={16} aria-hidden /> Scene scripts</button>
+          <button className="btn" disabled={busy || !shot} onClick={() => {
+            preview.current?.pause(); audio.current?.pause(); setRecordingDesk(true);
+          }}>Recording desk</button>
           <button className="btn" disabled={busy || localOnly} onClick={saveDraft}>{saving ? 'Saving…' : 'Save timeline and voiceover'}</button>
           <button className="btn btn-primary" disabled={renderDisabled} onClick={make}><Film size={16} aria-hidden /> Render cut</button>
         </div>
       </header>
+      {recordingDesk && shot && current && <RecordingDesk
+        number={shot.shot_number} position={sceneIndex + 1} total={scenes.length} recorded={count}
+        blocked={!!blockReason(shot, script)} chapter={shot.act_title} narration={shot.narration}
+        seconds={readSeconds} plannedSeconds={current.planned / FPS} takeUrl={takeUrl} takeSeconds={take?.seconds}
+        busy={busy} mic={mic} onRecord={() => record(shot)} onClose={() => setRecordingDesk(false)}
+        onPrevious={sceneIndex > 0 ? () => select(scenes[sceneIndex - 1].shot.shot_number) : undefined}
+        onNext={sceneIndex < scenes.length - 1 ? () => select(scenes[sceneIndex + 1].shot.shot_number) : undefined}
+        onNextMissing={nextMissing !== undefined ? () => select(nextMissing) : undefined}
+      />}
       <p className="meta">Saving stores the current cut settings and voice recordings on the server for this private project (up to 24 MB of audio). It does not publish anything.</p>
       <p role="status" className="meta">{localOnly ? "Editing without persistence. Timeline changes and takes will be lost on reload." : draftStatus}</p>
       {draftError && <Alert>{draftError}</Alert>}
@@ -450,9 +472,12 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
             <span className="cut-monitor-time">{frameLabel(frame)} / {frameLabel(total)}</span></div>
           <div className="cut-screen" data-format={format}>
             {resultUrl && mic.state === 'idle' ? <video ref={preview} src={resultUrl} controls playsInline
-              onLoadedMetadata={e => { e.currentTarget.currentTime = cursor / FPS; }}
-              onPlaying={() => setPlayState('played')} onError={() => setPlayState('error')}
+              onLoadedMetadata={e => { setPlayback(emptyPlayback); e.currentTarget.currentTime = cursor / FPS; }}
+              onPause={e => setPlayback(readPlayback(e.currentTarget))}
+              onEnded={e => setPlayback(readPlayback(e.currentTarget))}
+              onError={() => setPlayback({ ...emptyPlayback, state: 'error' })}
               onTimeUpdate={e => {
+                setPlayback(readPlayback(e.currentTarget));
                 const at = Math.round(e.currentTarget.currentTime * FPS);
                 setCursor(at);
                 const atScene = sceneAtFrame(scenes, at);
@@ -471,8 +496,13 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
               disabled={busy || sceneIndex < 0 || sceneIndex >= scenes.length - 1} onClick={() => select(scenes[sceneIndex + 1].shot.shot_number)}><SkipForward size={19} aria-hidden /></button>
           </div>
           {!resultUrl && <p className="cut-preview-hint">{shot?.broll?.trim() || "Render the cut to preview picture and voice together."}</p>}
-          {result ? result.video ? <FinalCutReview key={renderRevision.current + ':' + playState}
-            gaps={finalGaps} playState={playState} busy={busy} onHandoff={() => onPublish(result.video!)}
+          {result ? result.video ? <FinalCutReview key={renderRevision.current + ':' + playback.state}
+            gaps={finalGaps} playback={playback} busy={busy}
+            onResumeReview={() => {
+              if (!preview.current) return;
+              preview.current.currentTime = playback.nextUnplayed;
+              preview.current.play().catch(() => setCutNotice('Use the video player’s Play button to continue review.'));
+            }} onHandoff={() => onPublish(result.video!)}
             onDownload={() => saveBlob(result.zip, project.working_slug + '-' + format + '-cut.zip')} />
             : <button className="btn" onClick={() => saveBlob(result.zip, project.working_slug + '-' + format + '-rough.zip')}>
               Download rough cut
@@ -541,6 +571,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
             {take && <>
               {takeUrl && mic.state === 'idle' && <audio ref={audio} key={takeUrl} src={takeUrl} controls preload="metadata" className="w-full max-w-xs" aria-label="Preview scene take" />}
               {current.take > current.planned && <p className="meta">This take extends the scene by {((current.take - current.planned) / FPS).toFixed(1)} s.</p>}
+              <TakeLevelCheck file={take.file} busy={busy} />
               <details>
                 <summary className="min-h-[44px] cursor-pointer text-sm font-semibold">Trim silence</summary>
                 <div className="flex flex-wrap items-end gap-3">
