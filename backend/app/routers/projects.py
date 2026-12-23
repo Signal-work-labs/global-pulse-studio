@@ -151,7 +151,7 @@ async def projects_overview(request: Request, db: AsyncSession = Depends(get_db)
         stmt = stmt.where(scope)
     projects = (await db.execute(stmt)).scalars().all()
     visible_ids = [project.id for project in projects]
-    scripts = dict((await db.execute(select(Script.project_id, Script.content).where(Script.project_id.in_(visible_ids)))).all())
+    scripts = {pid: (content, sources) for pid, content, sources in (await db.execute(select(Script.project_id, Script.content, Script.sources).where(Script.project_id.in_(visible_ids)))).all()}
     counts: dict = {}
     grouped = (select(Claim.project_id, Claim.status, func.count()).where(Claim.project_id.in_(visible_ids))
                .group_by(Claim.project_id, Claim.status))
@@ -164,7 +164,7 @@ async def projects_overview(request: Request, db: AsyncSession = Depends(get_db)
             unverified_claims=counts.get(p.id, {}).get("unverified", 0),
             disputed_claims=counts.get(p.id, {}).get("disputed", 0),
             has_script=p.id in scripts,
-            script_lines_open=scriptwriter.open_lines(scripts[p.id]) if p.id in scripts else 0,
+            script_lines_open=scriptwriter.open_lines(*scripts[p.id]) if p.id in scripts else 0,
         )
         for p in projects
     ]
@@ -1336,7 +1336,10 @@ async def get_project_readiness(project_id: str, db: AsyncSession = Depends(get_
     script_support = script_stats.get("support") or {}
     # Lines edited since the check count as unchecked, so an old pass can't cover new wording.
     unchecked_lines = script_support.get("not_checked", 0)
-    script_support_checked = bool(script_support) and not unchecked_lines
+    changed_ids = scriptwriter.changed_source_ids(script_sources)
+    changed_lines = sum(bool(changed_ids.intersection(beat.get("citations") or []))
+                        for act in (project.script.content or {}).get("acts", []) for beat in act.get("beats", [])) if project.script else 0
+    script_support_checked = bool(script_support) and not unchecked_lines and not changed_lines
     contradicted_statements = script_support.get("contradicted", 0)
 
     from app.services.scorer import assign_origins
@@ -1398,9 +1401,9 @@ async def get_project_readiness(project_id: str, db: AsyncSession = Depends(get_
     score = max(0, score - governance_penalty)
     score = max(0, min(100, score))
     status_label = "ready" if score >= 80 else ("needs_review" if score >= 50 else "unverified")
-    # State-directed corroboration can never be "ready": cap at needs_review even if the
-    # numeric score would otherwise clear the threshold.
-    if governance_risk == "high" and status_label == "ready":
+    # State-directed corroboration or a changed cited report cannot be "ready",
+    # even if the numeric score would otherwise clear the threshold.
+    if (governance_risk == "high" or changed_lines) and status_label == "ready":
         status_label = "needs_review"
 
     checklist = [
@@ -1454,13 +1457,15 @@ async def get_project_readiness(project_id: str, db: AsyncSession = Depends(get_
             id="script_verified",
             label="Script lines checked against sources",
             passed=script_support_checked and contradicted_statements == 0,
-            detail="Every cited line was compared with its source. Weak lines may still need work."
+            detail=f"{changed_lines} line(s) cite changed or missing reports; review their evidence again." if changed_lines else "Every cited line was compared with its source. Weak lines may still need work."
             if script_support_checked
             else (f"{unchecked_lines} script line(s) not checked." if unchecked_lines else "The script has not been checked yet."),
         ),
     ]
 
     warnings = []
+    if changed_lines:
+        warnings.append(f"{changed_lines} script line(s) cite changed or missing reports. Prior AI checks are not current.")
     if false_claims > 0:
         warnings.append(f"{false_claims} fact(s) marked false.")
     if contradicted_statements > 0:
@@ -1495,7 +1500,7 @@ async def get_project_readiness(project_id: str, db: AsyncSession = Depends(get_
         state_controlled_sources=state_controlled_sources,
         governance_penalty=governance_penalty,
         has_script=project.script is not None,
-        script_lines_open=scriptwriter.open_lines(project.script.content) if project.script else 0,
+        script_lines_open=scriptwriter.open_lines(project.script.content, project.script.sources) if project.script else 0,
         checklist=checklist,
         warnings=warnings,
     )
@@ -1744,10 +1749,11 @@ def _ai_check_markdown(result: dict, prefix: str) -> List[str]:
 def _script_markdown(script: Script) -> List[str]:
     """Narration script with [S#]/[C#] markers and a source list, plus a flag line on any beat that failed verification."""
     content, stats = script.content or {}, script.stats or {}
+    changed = scriptwriter.changed_source_ids(script.sources)
     lines = [
         "", "---", f"## V. Narration Script: {content.get('title', '')}",
         f"*{content.get('logline', '')}*", "",
-        f"> Written by {script.model}. {stats.get('fact_beats_verified', 0)} of {stats.get('fact_beats', 0)} factual beats verified against sources; "
+        f"> Written by {script.model}. {stats.get('fact_beats_verified', 0)} of {stats.get('fact_beats', 0)} factual beats passed citation-reference checks (not proof of factual accuracy); "
         f"{stats.get('beats_flagged', 0)} beats flagged. ~{stats.get('word_count', 0)} words (target {stats.get('target_words', 0)}).",
         "",
     ]
@@ -1760,6 +1766,8 @@ def _script_markdown(script: Script) -> List[str]:
                 lines.append(f"*B-roll: {beat['broll']}*")
             for issue in beat.get("issues") or []:
                 lines.append(f"> **CHECK:** {issue}")
+            if changed.intersection(beat.get("citations") or []):
+                lines.append("> **CHECK:** A cited report changed or disappeared; prior support is historical, not current.")
             if beat.get("support"):
                 lines.extend(_ai_check_markdown(beat["support"], "> "))
             lines.append("")
@@ -1896,7 +1904,8 @@ async def download_recording_kit(
     language, filename = project.language or "en", f"{project.working_slug}-youtube-kit.zip"
     package = production.build_production_package(project.script, assets=project.media_assets)
     try:
-        plan = recording_kit.make_plan(package, project.script.content, first_shot, last_shot, format, cut=cut)
+        plan = recording_kit.make_plan(package, project.script.content, first_shot, last_shot, format, cut=cut,
+                                       changed_sources=scriptwriter.changed_source_ids(project.script.sources))
     except recording_kit.KitError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     await _acquire_render_slot()

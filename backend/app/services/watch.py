@@ -78,7 +78,16 @@ async def watch_sources(sources: List[Dict[str, Any]]) -> Dict[str, Dict[str, An
 
 def apply(sources: List[Dict[str, Any]], results: Dict[str, Dict[str, Any]], urls: Dict[str, str]) -> List[Dict[str, Any]]:
     """Sources with their watch results; a result is dropped if the source's link changed while the watch ran."""
-    return [{**s, "watch": results[s["id"]]} if s.get("id") in results and s.get("url") == urls.get(s["id"]) else s for s in sources]
+    updated = []
+    for source in sources:
+        result = results.get(source["id"])
+        previous = source.get("watch") or {}
+        if result and source.get("url") == urls.get(source["id"]):
+            # An outage cannot erase a previously observed correction or removal.
+            if result["status"] != "unreachable" or previous.get("status") not in ("changed", "gone"):
+                source = {**source, "watch": result}
+        updated.append(source)
+    return updated
 
 
 def changed_count(sources: Optional[List[Dict[str, Any]]]) -> int:
