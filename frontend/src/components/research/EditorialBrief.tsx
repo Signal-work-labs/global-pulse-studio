@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { api } from '../../api/client';
 import type { EditorialBriefNotes, Project, ProjectReadiness } from '../../types';
-import { Alert, Ext } from '../ui';
+import { Alert } from '../ui';
+import { PublisherLeadEvidence } from './PublisherLeadEvidence';
 
 const empty: EditorialBriefNotes = { angle: '', source_notes: '', unknowns: '', next_check: '' };
 const fields = [
@@ -37,11 +38,7 @@ export const EditorialBrief: React.FC<{project: Project; readiness: ProjectReadi
   return <section className="panel space-y-3" aria-labelledby="editorial-brief-heading">
     <h2 id="editorial-brief-heading">Editorial brief</h2>
     <p className="meta">Plan the story before scripting. These are your notes, not verified facts, and are not copied into the script.</p>
-    {lead && <div className="space-y-1" role="region" aria-label="Original publisher lead">
-      <p className="meta">Original publisher lead · Not an independently verified claim</p>
-      <Ext href={lead.url}>{lead.title}</Ext>
-      <p className="meta">{lead.publisher_date || lead.published_at || 'Publisher date unavailable'}</p>
-    </div>}
+    {lead && <PublisherLeadEvidence key={project.id} projectId={project.id} lead={lead} />}
     {readiness && <p className="meta">{readiness.total_claims === 0 ? 'No facts logged yet. Add specific assertions under Facts to check.' :
       `${unresolved} unresolved · ${readiness.false_claims} marked false · ${readiness.total_claims} tracked. Review verdicts under Facts to check.`}</p>}
     <details className="border-t border-line pt-3">

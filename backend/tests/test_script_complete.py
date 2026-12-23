@@ -120,3 +120,20 @@ async def test_new_endpoints_need_sign_in(client, script):
     client.cookies.clear()
     for method, path in [("get", "sources"), ("post", "sources"), ("post", "sources/find"), ("post", "script/extend"), ("post", "script/lines/0/0/suggest")]:
         assert (await getattr(client, method)(f"/api/projects/{script}/{path}")).status_code == 401, path
+
+
+@pytest.mark.asyncio
+async def test_report_save_preserves_an_attachment_added_during_fetch(client, script, db_session, monkeypatch):
+    from app.models.project import Project
+
+    async def read(client, url):
+        row = await db_session.get(Project, script, populate_existing=True)
+        row.extra_sources = [{"url": "https://example.org/first", "title": "Concurrent report", "outlet": "example.org", "text": PAGE}]
+        await db_session.commit()
+        return PAGE
+
+    monkeypatch.setattr(projects, "fetch_page_text", read)
+    result = await client.post(f"/api/projects/{script}/sources", json={"url":"https://example.org/second"})
+    assert result.status_code == 201, result.text
+    stored = (await client.get(f"/api/projects/{script}/sources")).json()
+    assert [r["url"] for r in stored] == ["https://example.org/first", "https://example.org/second"]

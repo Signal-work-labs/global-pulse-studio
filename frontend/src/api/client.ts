@@ -410,6 +410,12 @@ export const api = {
     return handleResponse<Report[]>(res);
   },
 
+  async importPublisherLead(projectId: string): Promise<Report> {
+    return handleResponse(await fetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}/sources/publisher-lead`, {
+      method: 'POST',
+    }));
+  },
+
   async findReports(projectId: string, text = ''): Promise<PrimarySourceResults> {
     const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}/sources/find`, {
       method: 'POST',
