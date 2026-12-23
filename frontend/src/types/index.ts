@@ -239,6 +239,7 @@ export interface ScriptOutline {
 }
 
 export interface EditorialBriefNotes { angle: string; source_notes: string; unknowns: string; next_check: string }
+export type ScriptBriefContext = Pick<EditorialBriefNotes, 'angle' | 'unknowns' | 'next_check'>;
 
 export interface Project {
   editorial_brief?: EditorialBriefNotes | null;
@@ -325,6 +326,7 @@ export interface NarrationScript {
     acts: { title: string; timecode: string; beats: ScriptBeat[] }[];
     open_questions: string[];
     language?: string; // the project's language when the script was written; missing on older scripts (English)
+    editorial_context_used?: boolean;
   };
   sources: ScriptSource[];
   stats: {

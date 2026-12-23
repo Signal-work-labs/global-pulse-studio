@@ -1,3 +1,4 @@
+import type { ScriptBriefContext } from '../types';
 import type { CutScene, VideoFormat } from '../voiceover';
 import {
   DetailChecks,
@@ -346,8 +347,11 @@ export const api = {
     return handleResponse<NarrationScript>(res);
   },
 
-  async generateScript(projectId: string): Promise<NarrationScript> {
-    const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}/script/generate`, { method: 'POST' });
+  async generateScript(projectId: string, brief?: ScriptBriefContext): Promise<NarrationScript> {
+    const options: RequestInit = brief
+      ? {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({brief_context: brief})}
+      : {method: 'POST'};
+    const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}/script/generate`, options);
     return handleResponse<NarrationScript>(res);
   },
 

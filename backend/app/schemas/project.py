@@ -29,6 +29,19 @@ class EditorialBrief(BaseModel):
     next_check: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
 
 
+class ScriptBriefContext(BaseModel):
+    """Exact opted-in planning fields; private source notes are never part of this request."""
+    model_config = ConfigDict(extra="forbid")
+    angle: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
+    unknowns: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
+    next_check: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
+
+
+class ScriptGenerateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    brief_context: Optional[ScriptBriefContext] = None
+
+
 class ProjectUpdate(BaseModel):
     editorial_brief: Optional[EditorialBrief] = None
     title: Optional[ProjectTitle] = None
