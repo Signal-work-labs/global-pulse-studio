@@ -1,3 +1,5 @@
+import type { PlaybackState } from './playbackReview';
+
 export type ReviewScene = {
   number: number;
   sourceBlocked: boolean;
@@ -18,10 +20,10 @@ export function reviewGaps(scenes: readonly ReviewScene[]) {
 export const confirmations = ['listen', 'captions', 'rights'] as const;
 
 export function finalCutReady(
-  gaps: ReturnType<typeof reviewGaps>, playState: 'waiting' | 'played' | 'error',
+  gaps: ReturnType<typeof reviewGaps>, playState: PlaybackState,
   checks: Readonly<Partial<Record<typeof confirmations[number], boolean>>>,
 ) {
   // A gap-free source/credit inventory is NOT proof of the claims or the licence.
-  return playState === 'played' && !gaps.evidence.length && !gaps.visuals.length &&
+  return playState === 'complete' && !gaps.evidence.length && !gaps.visuals.length &&
     !gaps.credits.length && confirmations.every(k => checks[k] === true);
 }

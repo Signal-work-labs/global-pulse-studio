@@ -11,6 +11,7 @@ import { useMicrophone } from './useMicrophone';
 import { FinalCutReview } from './FinalCutReview';
 import { RenderHistory } from './RenderHistory';
 import { reviewGaps } from '../../finalReview';
+import { emptyPlayback, readPlayback } from '../../playbackReview';
 import { changedSourceIds, hasChangedSource } from '../../trust';
 
 interface Take {
@@ -122,7 +123,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
   const [endTrim, setEndTrim] = useState('0');
   const [working, setWorking] = useState('');
   const [error, setError] = useState('');
-  const [playState, setPlayState] = useState<'waiting' | 'played' | 'error'>('waiting');
+  const [playback, setPlayback] = useState(emptyPlayback);
   const [result, setResult] = useState<{ zip: Blob; video?: File }>();
   const selectedButton = useRef<HTMLButtonElement | null>(null);
   const rail = useRef<HTMLDivElement | null>(null);
@@ -160,6 +161,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
   const cutsChanged = () => {
     renderRevision.current++;
     setResult(undefined);
+    setPlayback(emptyPlayback);
     setDraftStatus('Unsaved timeline changes.');
     setError('');
     onCutChange();
@@ -321,7 +323,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
     finally { setWorking(''); }
   };
   const make = async () => {
-    setError(''); setWorking('Rendering the cut…'); setResult(undefined); setPlayState('waiting');
+    setError(''); setWorking('Rendering the cut…'); setResult(undefined); setPlayback(emptyPlayback);
     const revision = ++renderRevision.current;
     try {
       const files = Object.fromEntries(selected.flatMap(s => {
@@ -450,9 +452,12 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
             <span className="cut-monitor-time">{frameLabel(frame)} / {frameLabel(total)}</span></div>
           <div className="cut-screen" data-format={format}>
             {resultUrl && mic.state === 'idle' ? <video ref={preview} src={resultUrl} controls playsInline
-              onLoadedMetadata={e => { e.currentTarget.currentTime = cursor / FPS; }}
-              onPlaying={() => setPlayState('played')} onError={() => setPlayState('error')}
+              onLoadedMetadata={e => { setPlayback(emptyPlayback); e.currentTarget.currentTime = cursor / FPS; }}
+              onPause={e => setPlayback(readPlayback(e.currentTarget))}
+              onEnded={e => setPlayback(readPlayback(e.currentTarget))}
+              onError={() => setPlayback({ ...emptyPlayback, state: 'error' })}
               onTimeUpdate={e => {
+                setPlayback(readPlayback(e.currentTarget));
                 const at = Math.round(e.currentTarget.currentTime * FPS);
                 setCursor(at);
                 const atScene = sceneAtFrame(scenes, at);
@@ -471,8 +476,13 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
               disabled={busy || sceneIndex < 0 || sceneIndex >= scenes.length - 1} onClick={() => select(scenes[sceneIndex + 1].shot.shot_number)}><SkipForward size={19} aria-hidden /></button>
           </div>
           {!resultUrl && <p className="cut-preview-hint">{shot?.broll?.trim() || "Render the cut to preview picture and voice together."}</p>}
-          {result ? result.video ? <FinalCutReview key={renderRevision.current + ':' + playState}
-            gaps={finalGaps} playState={playState} busy={busy} onHandoff={() => onPublish(result.video!)}
+          {result ? result.video ? <FinalCutReview key={renderRevision.current + ':' + playback.state}
+            gaps={finalGaps} playback={playback} busy={busy}
+            onResumeReview={() => {
+              if (!preview.current) return;
+              preview.current.currentTime = playback.nextUnplayed;
+              preview.current.play().catch(() => setCutNotice('Use the video player’s Play button to continue review.'));
+            }} onHandoff={() => onPublish(result.video!)}
             onDownload={() => saveBlob(result.zip, project.working_slug + '-' + format + '-cut.zip')} />
             : <button className="btn" onClick={() => saveBlob(result.zip, project.working_slug + '-' + format + '-rough.zip')}>
               Download rough cut
