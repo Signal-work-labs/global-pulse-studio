@@ -94,6 +94,9 @@ echo 'GPS_GEMINI_API_KEY=your-key' >> backend/.env
 echo 'GPS_GEMINI_MODEL=gemini-2.5-flash' >> backend/.env
 ```
 
+### Use the editorial brief for narration
+The **Script** screen can show the saved working angle, unknowns and next check from Research. Select the optional planning context checkbox only if you want those exact fields sent to the configured Gemini writer on Write or Rewrite. If the saved brief changes elsewhere, refresh the context and review it again. Freeform source notes stay private; editorial context is not a citation and script generation still requires actual reports or claims. A project with an attached public report can generate a cited script without a linked news cluster.
+
 A script can only be as long as its reports allow: two short reports won't fill 12 minutes. To finish a script:
 - **Add reports** under the script (by link, or **Find reports with AI**, which searches Google). Added reports are cited as `W1`, `W2`, ...
 - **Make it longer** adds new lines from material the script doesn't use yet; existing lines and their checks are kept.

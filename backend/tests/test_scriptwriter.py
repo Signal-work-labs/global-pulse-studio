@@ -1,4 +1,5 @@
 """Tests for the grounded narration-script pipeline (no network: Gemini is mocked)."""
+from test_project_ownership import sign_in  # noqa: F401
 import json
 from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
@@ -184,3 +185,71 @@ async def test_generate_script_without_sources_is_422(client: AsyncClient):
     pid = (await client.post("/api/projects", json={"title": "Empty"})).json()["id"]
     res = await client.post(f"/api/projects/{pid}/script/generate")
     assert res.status_code == 422 and "Nothing to cite" in res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_report_only_project_can_write_and_brief_requires_explicit_matching_opt_in(client, monkeypatch, db_session):
+    from app.models.project import Project
+    pid = (await client.post("/api/projects", json={"title": "Official source explainer", "target_duration_mins": 2})).json()["id"]
+    path = f"/api/projects/{pid}"
+    saved = {"angle":"Explain the practical policy effect", "source_notes":"PRIVATE SOURCE NOTE DO NOT SEND",
+             "unknowns":"How will households be affected?", "next_check":"Check the later notice"}
+    assert (await client.patch(path, json={"editorial_brief":saved})).status_code == 200
+    calls = []
+
+    async def fake_call(system, prompt):
+        calls.append((system, prompt))
+        return _script({"kind":"fact", "narration":"The institution published a notice.", "citations":["W1"]}), "fixture"
+    monkeypatch.setattr(scriptwriter, "call_gemini", fake_call)
+    # A brief is not evidence.
+    approved = {k:v for k,v in saved.items() if k != "source_notes"}
+    absent = await client.post(path + "/script/generate", json={"brief_context":approved})
+    assert absent.status_code == 422 and calls == []
+
+    project = await db_session.get(Project, pid, populate_existing=True)
+    project.extra_sources = [{"title":"Official notice","url":"https://example.com/notice","outlet":"example.com",
+                              "published_at":"2026-12-22","text":"The institution published a notice."}]
+    await db_session.commit()
+    # A project started from an official lead has reports but may not yet have claims or event articles.
+    res = await client.post(path + "/script/generate")
+    assert res.status_code == 200, res.text
+    assert res.json()["content"]["editorial_context_used"] is False
+    assert "EDITORIAL CONTEXT (unverified" not in calls[-1][1] and saved["angle"] not in calls[-1][1]
+    assert "[W1] example.com" in calls[-1][1]
+    assert res.json()["content"]["acts"][0]["beats"][0]["issues"] == []
+
+    guided = await client.post(path + "/script/generate", json={"brief_context":approved})
+    assert guided.status_code == 200, guided.text
+    body = guided.json()
+    prompt = calls[-1][1]
+    assert body["content"]["editorial_context_used"] is True
+    assert all(value in prompt for value in approved.values())
+    assert saved["source_notes"] not in prompt
+    assert [s["id"] for s in body["sources"]] == ["W1"]
+    assert "not part of SOURCES" in prompt
+    assert "never a source" in calls[-1][0]
+    assert len(calls) == 2
+    # A stale preview cannot silently send a newer saved note set.
+    assert (await client.patch(path, json={"editorial_brief":{**saved,"angle":"Changed on another device"}})).status_code == 200
+    assert (await client.post(path + "/script/generate", json={"brief_context":approved})).status_code == 409
+    assert (await client.post(path + "/script/generate", json={"brief_context":saved})).status_code == 422
+    assert len(calls) == 2
+    assert (await client.get(path + "/script")).json()["content"]["editorial_context_used"] is True
+
+
+@pytest.mark.asyncio
+async def test_brief_context_not_accessible_to_another_signed_in_user(client, sign_in, monkeypatch):
+    from app.routers import research_inbox
+    from app.config import settings
+    import hashlib
+    token = "X" * 43
+    monkeypatch.setattr(settings, "RBI_INBOX_OWNER_EMAIL", "editor@example.com")
+    monkeypatch.setattr(settings, "RBI_INBOX_TOKEN_SHA256", hashlib.sha256(token.encode()).hexdigest())
+    monkeypatch.setattr(settings, "SHARED_PROJECTS", True)
+    lead = {"title":"Fixture lead","source":"RBI Press Releases","url":"https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=9876"}
+    await client.post(research_inbox.INGEST_PATH, json={"leads":[lead]}, headers={"Authorization":"Bearer "+token})
+    await sign_in("editor@example.com")
+    item = (await client.get(research_inbox.ROOT)).json()["items"][0]
+    project = (await client.post(research_inbox.ROOT + "/" + item["id"] + "/draft")).json()["project_id"]
+    await sign_in("mate@example.com")
+    assert (await client.post(f"/api/projects/{project}/script/generate", json={"brief_context":{"angle":"guess"}})).status_code == 404

@@ -45,6 +45,7 @@ from app.schemas.project import (
     ReportAdd,
     ReportFind,
     ScriptResponse,
+    ScriptGenerateRequest,
     NarrativeAngleOption,
     ProjectReadinessResponse,
     ReadinessChecklistItem,
@@ -935,20 +936,32 @@ async def get_script(project_id: str, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/{project_id}/script/generate", response_model=ScriptResponse)
-async def generate_script(project_id: str, db: AsyncSession = Depends(get_db)):
+async def generate_script(project_id: str, payload: ScriptGenerateRequest | None = None, db: AsyncSession = Depends(get_db)):
     """Write a cited narration script from the linked event's reports and the Claim Ledger (one Gemini call)."""
     stmt = (
         select(Project)
         .options(selectinload(Project.script_outline), selectinload(Project.script))
-        .where(Project.id == project_id)
+        .where(Project.id == project_id).execution_options(populate_existing=True)
     )
     project = (await db.execute(stmt)).scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
 
+    editorial_context = None
+    if payload and payload.brief_context is not None:
+        selected = payload.brief_context.model_dump()
+        saved = {key: (project.editorial_brief or {}).get(key, "") for key in selected}
+        # Ensure the user approved the exact saved version instead of silently
+        # sending newer private notes or arbitrary caller-provided prompt text.
+        if selected != saved:
+            raise HTTPException(status_code=409, detail="The saved brief changed. Refresh the planning context before sending it to the writer.")
+        if not any(selected.values()):
+            raise HTTPException(status_code=422, detail="The saved brief has no planning context to use.")
+        editorial_context = selected
+
     articles = await _cluster_articles(db, project.cluster_id)
     claims = list((await db.execute(select(Claim).where(Claim.project_id == project_id).order_by(Claim.created_at))).scalars().all())
-    if not articles and not claims:
+    if not articles and not claims and not any((report.get("text") or "").strip() for report in (project.extra_sources or [])):
         raise HTTPException(
             status_code=422,
             detail="Nothing to cite yet. Start the project from a story, add reports, or add facts to check first.",
@@ -962,8 +975,10 @@ async def generate_script(project_id: str, db: AsyncSession = Depends(get_db)):
         sources,
         project.script_outline.acts if project.script_outline else [],
         language=project.language or "en",
+        editorial_context=editorial_context,
     )
     content, model = await scriptwriter.call_gemini(scriptwriter.SYSTEM_INSTRUCTION, prompt)
+    content["editorial_context_used"] = editorial_context is not None
     content["language"] = project.language or "en"  # lets the page warn when the project's language changes later
     stats = scriptwriter.verify_script(content, sources, project.target_duration_mins)
 

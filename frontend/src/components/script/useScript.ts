@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { NarrationScript, ScriptBeat, ScriptLine, ProjectProductionPackage } from '../../types';
+import { NarrationScript, ScriptBeat, ScriptLine, ProjectProductionPackage, ScriptBriefContext } from '../../types';
 import { NEEDS_SOURCE } from '../../trust';
 import { api } from '../../api/client';
 
@@ -81,7 +81,7 @@ export const useScript = (projectId: string) => {
       const unread = s.sources.filter((x) => x.watch?.status === 'unreachable').length;
       setNotice(`${changed ? `${changed} cited report${changed === 1 ? '' : 's'} changed or disappeared. Lines citing them are marked.` : 'No cited report changed.'}${unread ? ` ${unread} could not be read.` : ''}`);
     }),
-    write: () => run('write', async () => { const s = await api.generateScript(projectId); if (live.current) setScript(s); }),
+    write: (brief?: ScriptBriefContext) => run('write', async () => { const s = await api.generateScript(projectId, brief); if (live.current) setScript(s); }),
     // onlyUnchecked: judge new and edited lines only, keeping earlier verdicts.
     check: (onlyUnchecked = false) => run('check', async () => { const s = await api.checkScript(projectId, onlyUnchecked); if (live.current) setScript(s); }),
     extend: () => run('extend', async () => { const s = await api.extendScript(projectId); if (live.current) setScript(s); }),

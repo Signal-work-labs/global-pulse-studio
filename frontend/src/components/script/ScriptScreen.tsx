@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Project } from '../../types';
+import { Project, ScriptBriefContext } from '../../types';
+import { api } from '../../api/client';
 import { AI_DISABLED_HINT, useFeatures } from '../../features';
 import { ProjectContext, ProjectHeader } from '../ProjectHeader';
 import { useUrlState } from '../../useUrlState';
@@ -38,6 +39,25 @@ export const ScriptScreen: React.FC<Props> = (p) => {
   const [reviewJump, setReviewJump] = useState(0);
   const [exporting, setExporting] = useState(false);
   const [handoff, setHandoff] = useState<{ key: string; video: File }>();
+  const [briefContext, setBriefContext] = useState<ScriptBriefContext | null>(null);
+  const [useBrief, setUseBrief] = useState(false);
+  const [briefError, setBriefError] = useState(false);
+  const [briefLoading, setBriefLoading] = useState(true);
+  const [briefRevision, setBriefRevision] = useState(0);
+  useEffect(() => {
+    let current = true;
+    setBriefLoading(true); setBriefError(false); setUseBrief(false);
+    api.getProject(project.id).then(fresh => {
+      if (!current) return;
+      const saved = fresh.editorial_brief;
+      const context = saved ? {angle: saved.angle, unknowns: saved.unknowns, next_check: saved.next_check} : null;
+      setBriefContext(context && Object.values(context).some(Boolean) ? context : null);
+    }).catch(() => {
+      if (current) { setBriefError(true); setBriefContext(null); }
+    }).finally(() => { if (current) setBriefLoading(false); });
+    return () => {current = false;};
+  }, [project.id, briefRevision]);
+  const approvedBrief = useBrief && briefContext ? briefContext : undefined;
   const screenKey = project.id + ':' + (state.script?.id || 'no-script');
   const editingCut = tab === 'timeline' || tab === 'publish';
   const activeStep = tab === 'publish' ? 'export' : tab === 'timeline' ? reviewing ? 'review' : 'edit' : 'script';
@@ -88,9 +108,9 @@ export const ScriptScreen: React.FC<Props> = (p) => {
 
   const rewrite = (language?: string) => ask({
     title: language ? `Rewrite the script in ${language}?` : 'Rewrite the script?',
-    body: 'This replaces the current script and its checks for everyone on the team. Export it first if you want to keep it.',
+    body: 'This replaces the current script and its checks for everyone on the team. Export it first if you want to keep it.' + (approvedBrief ? ' The selected saved angle and questions will be sent to the writer as unverified framing.' : ''),
     action: language ? `Rewrite in ${language}` : 'Rewrite script',
-    run: state.write,
+    run: () => state.write(approvedBrief),
   });
   const menu = state.script
     ? [
@@ -126,6 +146,25 @@ export const ScriptScreen: React.FC<Props> = (p) => {
       {state.error && <Alert>{state.error} {state.retry && <button className="btn-text" disabled={working} onClick={state.retry}>Try again</button>}</Alert>}
       {state.notice && <Alert tone="ok">{state.notice}</Alert>}
       {SLOW[state.busy || ''] ? <Working key={state.busy} label={SLOW[state.busy!]} /> : working && <p role="status" className="meta">Working…</p>}
+      {!editingCut && tab === 'script' && !state.loading && (briefContext || briefError || briefLoading) && (
+        <section className="panel space-y-3" aria-labelledby="script-brief-heading">
+          <div className="flex flex-wrap gap-2 items-center justify-between">
+            <h2 id="script-brief-heading">Script planning context</h2>
+            <button type="button" className="btn-text" disabled={briefLoading || working} onClick={() => setBriefRevision(v => v + 1)}>Refresh saved brief</button>
+          </div>
+          {briefLoading ? <p className="meta" role="status">Checking saved editorial brief…</p> : briefError ? <Alert>Could not load the saved brief. You can write without it or refresh and review it again.</Alert> : briefContext && <>
+            <dl className="space-y-2 text-sm">
+              {([['angle','Working angle'],['unknowns','What is unknown'],['next_check','Next check']] as const).map(([key,label]) => briefContext[key] && <div key={key}><dt className="font-medium">{label}</dt><dd className="text-muted whitespace-pre-wrap break-words">{briefContext[key]}</dd></div>)}
+            </dl>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-1" checked={useBrief} disabled={working || !features.ai} onChange={e => setUseBrief(e.target.checked)} />
+              <span>Use these saved fields to guide the AI writer on this write or rewrite.</span>
+            </label>
+            <p className="meta">Optional: these fields are sent to the configured Gemini writer only when selected. Private source notes stay out. Questions and angles are not evidence and cannot be cited as facts.</p>
+          </>}
+        </section>
+      )}
+      {state.script?.content.editorial_context_used && !editingCut && tab === 'script' && <p className="meta">This script used editorial framing. Check its citations and open questions before recording.</p>}
       <Tabs label="Script" tabs={TABS} value={tab} onChange={selectTab}>
         <VoiceoverTimeline key={'timeline-' + screenKey} open={tab === 'timeline'} project={project} script={state.script} pkg={state.pkg}
           sceneBusy={working} onStageVisual={state.stageCommons} onUploadVisual={state.uploadVisual}
@@ -138,11 +177,11 @@ export const ScriptScreen: React.FC<Props> = (p) => {
           <Skeleton label="Loading script" />
         ) : state.script ? (
           <ScriptView script={state.script} project={project} state={state} focusLine={focusLine} onFocusHandled={() => setFocusLine('')} canAct={features.ai && !working} onRewrite={() => rewrite(LANGUAGES.find((l) => l.id === project.language)?.label)} />
-        ) : !state.error && (
+        ) : (
           <div className="space-y-8">
             <Empty title="No script yet">
               <p>The script is written only from this story’s reports and your list of facts. Every factual line must cite one.</p>
-              <button className="btn btn-primary" disabled={working || !features.ai} onClick={state.write}>{writing ? 'Writing…' : 'Write script'}</button>
+              <button className="btn btn-primary" disabled={working || !features.ai} onClick={() => state.write(approvedBrief)}>{writing ? 'Writing…' : 'Write script'}</button>
             </Empty>
             <Reports projectId={project.id} topic={project.title} />
           </div>
