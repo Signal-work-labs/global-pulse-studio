@@ -11,6 +11,7 @@ import { useMicrophone } from './useMicrophone';
 import { FinalCutReview } from './FinalCutReview';
 import { RenderHistory } from './RenderHistory';
 import { reviewGaps } from '../../finalReview';
+import { changedSourceIds, hasChangedSource } from '../../trust';
 
 interface Take {
   original: File; file: File; originalSeconds: number; seconds: number; narration: string;
@@ -55,6 +56,7 @@ const blockReason = (shot: ProductionShot, script: NarrationScript | null) => {
   const beat = findBeat(shot, script);
   return !shot.included_in_timeline || !shot.narration.trim() ||
     !!beat?.issues?.length ||
+    !!(beat && script && hasChangedSource(beat, changedSourceIds(script.sources))) ||
     (beat?.support && review.has(beat.support.verdict)) ||
     (shot.kind === 'fact' && !shot.citations.length) ||
     shot.citations.some(c => !c.found || c.status === 'false' || c.status === 'disputed');
@@ -508,7 +510,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
             <details className="cut-citations">
               <summary>Check sources <span className="meta">· {shot.citations.length}</span></summary>
               <div className="mt-2 space-y-2">
-                {selectedBeat?.support ? <Verdict result={selectedBeat.support} sources={sourcesById} />
+                {selectedBeat && script && hasChangedSource(selectedBeat, changedSourceIds(script.sources)) ? <Alert tone="warn">A cited report changed or disappeared. Review the source in Script before rendering.</Alert> : selectedBeat?.support ? <Verdict result={selectedBeat.support} sources={sourcesById} />
                   : <p className="meta">{shot.kind === 'fact' ? 'No evidence check recorded. Compare the narration with its sources before publishing.' : 'This scene does not require a factual evidence check.'}</p>}
                 {!!shot.citations.length && <ul>{shot.citations.map((citation, i) => <li key={i}>
                   {citation.url && /^https?:\/\//i.test(citation.url) ? <a className="link break-words" href={citation.url} target="_blank" rel="noopener noreferrer">{citation.text || citation.url}</a> : citation.text || 'Source ' + (i + 1)}

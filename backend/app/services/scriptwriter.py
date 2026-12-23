@@ -231,14 +231,19 @@ def support_summary(content: Dict[str, Any]) -> Dict[str, int]:
     return counts if any_checked else {}
 
 
-def open_lines(content: Dict[str, Any]) -> int:
+def changed_source_ids(sources: Optional[List[Dict[str, Any]]]) -> set:
+    return {s["id"] for s in sources or [] if (s.get("watch") or {}).get("status") in ("changed", "gone")}
+
+
+def open_lines(content: Dict[str, Any], sources: Optional[List[Dict[str, Any]]] = None) -> int:
     """Lines still to check or fix. Mirrors lineTrust in frontend/src/trust.ts."""
     count = 0
+    changed = changed_source_ids(sources)
     for act in content.get("acts", []):
         for beat in act.get("beats", []):
             verdict = (beat.get("support") or {}).get("verdict")
             unsupported = beat.get("kind") == "fact" and not (beat.get("citations") and verdict == "supported")
-            count += bool(beat.get("issues") or verdict == "contradicted" or unsupported)
+            count += bool(beat.get("issues") or verdict == "contradicted" or unsupported or changed.intersection(beat.get("citations") or []))
     return count
 
 

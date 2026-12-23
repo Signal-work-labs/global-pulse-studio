@@ -73,7 +73,7 @@ def parse_cut(value: str, max_shots: int) -> list[tuple[int, int | None]]:
 
 
 def make_plan(package, content, first_shot: int, last_shot: int | None, format: KitFormat = "short",
-              *, cut: str | None = None):
+              *, cut: str | None = None, changed_sources: frozenset[str] | set[str] = frozenset()):
     max_seconds, max_shots, _ = limits(format)
     shots = package.get("shots") or []
     beats = [beat for act in (content.get("acts") or []) for beat in (act.get("beats") or [])]
@@ -102,6 +102,7 @@ def make_plan(package, content, first_shot: int, last_shot: int | None, format: 
         citations = shot.get("citations") or []
         verdict = (beat.get("support") or {}).get("verdict")
         if (not shot["included_in_timeline"] or not narration or beat.get("issues")
+                or changed_sources.intersection(beat.get("citations") or [])
                 or verdict in REVIEW_VERDICTS
                 or any(not c["found"] or c.get("status") in {"false", "disputed"} for c in citations)
                 or (shot.get("kind") == "fact" and not citations)):
@@ -115,7 +116,7 @@ def make_plan(package, content, first_shot: int, last_shot: int | None, format: 
         cursor += frames
     if blocked:
         raise KitError(f"Review these shots before exporting: {', '.join(map(str, blocked))}. "
-                       "Fix missing or disputed sources, unsupported wording, or empty narration.")
+                       "Fix changed, missing or disputed sources, unsupported wording, or empty narration.")
     if cursor + CREDIT_FRAMES > max_seconds * render.FPS:
         raise KitError(f"This selection exceeds {max_seconds // 60} minutes with credits. Choose a shorter shot range.")
     title = _text(package.get("title")) or "Global Pulse Studio"

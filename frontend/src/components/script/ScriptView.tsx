@@ -1,21 +1,21 @@
 import React, { useEffect, useState } from 'react';
 import { NarrationScript, Project } from '../../types';
 import { LANGUAGES } from '../../languages';
-import { countTrust, lineTrust, MEANINGS, nextLine, Tone } from '../../trust';
+import { changedSourceIds, countTrust, lineTrust, MEANINGS, nextLine, Tone } from '../../trust';
 import { useUrlState } from '../../useUrlState';
 import { Alert, day, Help, plural, Status } from '../ui';
 import { LinePanel } from './LinePanel';
 import { Reports } from './Reports';
 import { ScriptState } from './useScript';
 
-const SUMMARY: [string, Tone][] = [['Supported', 'ok'], ['Weak', 'warn'], ['Needs source', 'bad'], ['Contradicted', 'bad'], ['Not checked', 'none']];
+const SUMMARY: [string, Tone][] = [['Source changed', 'warn'], ['Supported', 'ok'], ['Weak', 'warn'], ['Needs source', 'bad'], ['Contradicted', 'bad'], ['Not checked', 'none']];
 
 interface Props { script: NarrationScript; project: Project; state: ScriptState; canAct: boolean; onRewrite: () => void; focusLine?: string; onFocusHandled?: () => void; }
 
 const languageName = (id: string) => LANGUAGES.find((l) => l.id === id)?.label ?? id;
 
 export const ScriptView: React.FC<Props> = ({ script, project, state, canAct, onRewrite, focusLine, onFocusHandled }) => {
-  const changed = new Set(script.sources.filter((s) => s.watch?.status === 'changed' || s.watch?.status === 'gone').map((s) => s.id));
+  const changed = changedSourceIds(script.sources);
   const [line, setLine] = useUrlState('line', '');
   const selected = line || null;
   useEffect(() => {
@@ -83,7 +83,7 @@ export const ScriptView: React.FC<Props> = ({ script, project, state, canAct, on
               <h2>{act.title} <span className="meta tabular-nums font-normal">{act.timecode}</span></h2>
               {act.beats.map((bt, bi) => {
                 const key = `${ai}-${bi}`;
-                const trust = lineTrust(bt);
+                const trust = lineTrust(bt, changed);
                 const on = selected === key;
                 const sources = bt.citations?.length || 0;
                 const sourceChanged = bt.citations?.some((id) => changed.has(id));
@@ -93,7 +93,7 @@ export const ScriptView: React.FC<Props> = ({ script, project, state, canAct, on
                     <button id={`line-${key}`} className="min-h-[44px] sm:min-h-[32px] inline-flex flex-wrap items-center gap-x-3 text-left hover:underline underline-offset-4" aria-expanded={on} aria-label={`Evidence for line ${bi + 1} of ${act.title}: ${trust?.label || bt.kind}`} disabled={draft && !on} onClick={() => (on ? !draft && close() : setSelected(key))}>
                       {trust ? <Status {...trust} plain={trust.tone === 'ok'} /> : <span className="meta capitalize">{bt.kind}</span>}
                       <span className="meta">{sources > 0 && plural(sources, 'source')}{shotFor(ai, bi)?.media_asset && `${sources > 0 ? ', ' : ''}has visual`}</span>
-                      {sourceChanged && <span className="text-sm text-warn">Source changed</span>}
+                      {sourceChanged && trust?.label !== 'Source changed' && <span className="text-sm text-warn">Source changed</span>}
                     </button>
                   </div>
                 );

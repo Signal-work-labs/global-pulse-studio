@@ -5,7 +5,7 @@ import { PrimarySourceResults, ProductionShot, ScriptBeat, ScriptSource } from '
 import { api } from '../../api/client';
 import { useFeatures } from '../../features';
 import { PrimarySources } from '../research/ClaimFindings';
-import { lineTrust, VERDICTS } from '../../trust';
+import { changedSourceIds, hasChangedSource, lineTrust, VERDICTS } from '../../trust';
 import { Alert, day, Ext, Status, useConfirm } from '../ui';
 import { Verdict } from '../Verdict';
 import { DetailChecks } from '../DetailChecks';
@@ -19,7 +19,9 @@ interface Props { act: number; line: number; beat: ScriptBeat; sources: ScriptSo
 export const LinePanel: React.FC<Props> = ({ act, line, beat, sources, shot, state, onDraft, onNext, onClose }) => {
   const isAdmin = useContext(IsAdmin);
   const byId = Object.fromEntries(sources.map((s) => [s.id, s]));
-  const trust = lineTrust(beat);
+  const changed = changedSourceIds(sources);
+  const stale = hasChangedSource(beat, changed);
+  const trust = lineTrust(beat, changed);
   const ref = useRef<HTMLElement>(null);
   const { ask, dialog } = useConfirm();
   const [editing, setEditing] = useState(false);
@@ -98,7 +100,8 @@ export const LinePanel: React.FC<Props> = ({ act, line, beat, sources, shot, sta
             {beat.claim_stage.quote && <blockquote className="border-l border-edge pl-2">{beat.claim_stage.quote}</blockquote>}
             {beat.claim_stage.source_id && <p className="meta">Passage from {beat.claim_stage.source_id}. Check that the full passage refers to the same project.</p>}
           </div>}
-          {beat.support && <Verdict result={beat.support} sources={byId} />}
+          {stale && <Alert tone="warn">A cited report changed or disappeared. Any previous AI check describes the saved copy, not the current report. Replace the citation or revise the line.</Alert>}
+          {beat.support && !stale && <Verdict result={beat.support} sources={byId} />}
         </div>
         {!!beat.history?.length && (
           <details className="text-sm">
