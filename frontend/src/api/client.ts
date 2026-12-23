@@ -84,6 +84,8 @@ export const renderJobFile = (projectId: string, jobId: string) =>
   `${renderJobsPath(projectId)}/${encodeURIComponent(jobId)}/file`;
 
 export type ResearchSource = 'all' | 'rbi' | 'sebi' | 'isro';
+export type ResearchStatus = 'new' | 'reviewed' | 'drafts';
+export interface ResearchPage { items: IndiaResearchLead[]; limit: number; offset: number; total: number; has_more: boolean; }
 
 export interface IndiaResearchLead {
   id: string;
@@ -94,11 +96,18 @@ export interface IndiaResearchLead {
   publisher_date: string | null;
   first_seen_at: string;
   reviewed_at: string | null;
+  has_draft: boolean;
 }
 
 export const api = {
-  async listIndiaResearchLeads(status: 'new' | 'reviewed', source: ResearchSource = 'all', signal?: AbortSignal): Promise<{items: IndiaResearchLead[]; limit: number}> {
-    return handleResponse(await fetch(`${API_BASE}/research-inbox/rbi?status=${status}&source=${source}`, { cache: 'no-store', signal }));
+  async listIndiaResearchLeads(status: ResearchStatus, source: ResearchSource = 'all', signal?: AbortSignal, filter?: {q: string; offset: number; pageSize: number}): Promise<ResearchPage> {
+    const query = new URLSearchParams({status, source});
+    if (filter) {
+      query.set('q', filter.q);
+      query.set('offset', String(filter.offset));
+      query.set('page_size', String(filter.pageSize));
+    }
+    return handleResponse(await fetch(`${API_BASE}/research-inbox/rbi?${query}`, { cache: 'no-store', signal }));
   },
   async openIndiaResearchDraft(id: string): Promise<{project_id: string}> {
     return handleResponse(await fetch(`${API_BASE}/research-inbox/rbi/${encodeURIComponent(id)}/draft`, {

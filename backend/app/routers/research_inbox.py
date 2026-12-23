@@ -10,10 +10,10 @@ import unicodedata
 from typing import Annotated, Literal
 from urllib.parse import parse_qsl, urlsplit
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, literal, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -222,18 +222,49 @@ async def ingest_batch(request, db, *, india):
 
 
 @router.get("")
-async def inbox(request: Request, status: Literal["new", "reviewed"] = "new", source: Literal["all", "rbi", "sebi", "isro"] = "all", db: AsyncSession = Depends(get_db)):
+async def inbox(
+    request: Request,
+    status: Literal["new", "reviewed", "drafts"] = "new",
+    source: Literal["all", "rbi", "sebi", "isro"] = "all",
+    q: Annotated[str, Query(max_length=200)] = "",
+    offset: Annotated[int, Query(ge=0, le=MAX_LEADS)] = 0,
+    page_size: Annotated[int, Query(ge=1, le=PAGE)] = PAGE,
+    db: AsyncSession = Depends(get_db),
+):
     owner = browser_owner(request)
-    reviewed = ResearchLead.reviewed_at.is_not(None) if status == "reviewed" else ResearchLead.reviewed_at.is_(None)
     selected = {
         "all": {"press-release", "notification", *INDIA_SOURCES},
         "rbi": {"press-release", "notification"},
         "sebi": {"sebi-press-release", "sebi-circular"},
         "isro": {"isro-update"},
     }[source]
-    rows = (await db.scalars(select(ResearchLead).where(ResearchLead.owner_email == owner, reviewed, ResearchLead.source.in_(selected))
-                             .order_by(ResearchLead.first_seen_at.desc(), ResearchLead.id).limit(PAGE))).all()
-    return response({"items": [lead_data(row) for row in rows], "limit": PAGE})
+    filters = [ResearchLead.owner_email == owner, ResearchLead.source.in_(selected)]
+    # The same deterministic ID used by open_draft. Explicit owner scoping prevents
+    # another project or shared workspace from revealing even the existence of a draft.
+    draft_link = and_(
+        Project.id == literal("lead-") + func.substr(ResearchLead.id, 1, 59),
+        Project.owner_email == ResearchLead.owner_email,
+    )
+    if status == "drafts":
+        filters.append(Project.id.is_not(None))
+    elif status == "reviewed":
+        filters.append(ResearchLead.reviewed_at.is_not(None))
+    else:
+        filters.append(ResearchLead.reviewed_at.is_(None))
+    if term := q.strip():
+        # Search literal publisher titles, not a SQL wildcard expression.
+        filters.append(ResearchLead.title.icontains(term, autoescape=True))
+    base = select(ResearchLead, Project.id).outerjoin(Project, draft_link).where(*filters)
+    total = await db.scalar(select(func.count()).select_from(base.subquery())) or 0
+    rows = (await db.execute(
+        base.order_by(ResearchLead.first_seen_at.desc(), ResearchLead.id)
+        .offset(offset).limit(page_size)
+    )).all()
+    return response({
+        "items": [{**lead_data(row), "has_draft": draft_id is not None} for row, draft_id in rows],
+        "limit": page_size, "offset": offset, "total": total,
+        "has_more": offset + len(rows) < total,
+    })
 
 
 @router.patch("/{ident}")

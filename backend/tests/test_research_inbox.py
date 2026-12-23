@@ -143,3 +143,75 @@ async def test_owner_private_draft_preserves_original_and_review_state(client, s
         assert (await client.get("/api/projects")).json() == []
     client.cookies.clear()
     assert (await client.post(draft, headers=key)).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_inbox_search_is_literal_and_pages_include_older_leads(client, sign_in, monkeypatch):
+    monkeypatch.setattr(settings, "RBI_INBOX_OWNER_EMAIL", "editor@example.com")
+    monkeypatch.setattr(settings, "RBI_INBOX_TOKEN_SHA256", hashlib.sha256(TOKEN.encode()).hexdigest())
+    key = {"Authorization": "Bearer " + TOKEN}
+    def lead(n, title):
+        return {**LEAD, "title": title,
+                "url": f"https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid={5000+n}"}
+    older = lead(0, "Older LENDING 20% release")
+    assert (await client.post(ROOT + "/ingest", json={"leads": [older]}, headers=key)).status_code == 201
+    for batch in (range(1, 26), range(26, 56)):
+        assert (await client.post(ROOT + "/ingest", json={"leads": [lead(n, f"Routine policy {n}") for n in batch]}, headers=key)).status_code == 201
+    await sign_in("editor@example.com")
+    first = (await client.get(ROOT, params={"page_size": 5})).json()
+    assert first["total"] == 56 and first["has_more"] and len(first["items"]) == 5
+    assert first["offset"] == 0 and first["limit"] == 5
+    assert all(not row["has_draft"] for row in first["items"])
+    last = (await client.get(ROOT, params={"offset": 50, "page_size": 10})).json()
+    assert last["total"] == 56 and not last["has_more"] and len(last["items"]) == 6
+    assert not {x["id"] for x in first["items"]} & {x["id"] for x in last["items"]}
+    result = await client.get(ROOT, params={"q": " lending ", "page_size": 5})
+    assert result.headers["cache-control"] == "no-store"
+    assert result.json()["total"] == 1
+    assert result.json()["items"][0]["title"] == older["title"]
+    assert (await client.get(ROOT, params={"q": "%"})).json()["total"] == 1
+    assert (await client.get(ROOT, params={"q": "_"})).json()["total"] == 0
+    assert (await client.get(ROOT, params={"source": "sebi", "q": "lending"})).json()["total"] == 0
+    for invalid in ({"page_size": 0}, {"page_size": 51}, {"offset": -1}, {"offset": 5001}, {"q": "x"*201}):
+        assert (await client.get(ROOT, params=invalid)).status_code == 422
+    await sign_in("mate@example.com")
+    assert (await client.get(ROOT, params={"q": "lending", "offset": 0})).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_story_draft_queue_is_owner_scoped_and_independent_of_review(client, sign_in, monkeypatch, db_session):
+    from app.models.project import Project
+    monkeypatch.setattr(settings, "RBI_INBOX_OWNER_EMAIL", "editor@example.com")
+    monkeypatch.setattr(settings, "RBI_INBOX_TOKEN_SHA256", hashlib.sha256(TOKEN.encode()).hexdigest())
+    monkeypatch.setattr(settings, "SHARED_PROJECTS", True)
+    key = {"Authorization": "Bearer " + TOKEN}
+    second = {**LEAD, "title": "Second story", "url": LEAD["url"].replace("1234", "1235")}
+    assert (await client.post(ROOT + "/ingest", json={"leads": [LEAD, second]}, headers=key)).status_code == 201
+    await sign_in("editor@example.com")
+    rows = (await client.get(ROOT)).json()["items"]
+    lead = next(r for r in rows if r["title"] == LEAD["title"])
+    other = next(r for r in rows if r["title"] == second["title"])
+    assert (await client.get(ROOT, params={"status": "drafts"})).json()["total"] == 0
+    draft = (await client.post(ROOT + "/" + lead["id"] + "/draft")).json()["project_id"]
+    await client.patch("/api/projects/" + draft, json={"title": "Working headline"})
+    # An unrelated project's deterministic ID must not reveal it as the editor's draft.
+    alien_id = "lead-" + other["id"][:59]
+    db_session.add(Project(id=alien_id, owner_email="mate@example.com", title="Other account", working_slug=alien_id, status="concept"))
+    await db_session.commit()
+    all_new = (await client.get(ROOT)).json()
+    assert all_new["total"] == 2
+    assert {r["title"]:r["has_draft"] for r in all_new["items"]} == {LEAD["title"]: True, second["title"]: False}
+    queued = (await client.get(ROOT, params={"status":"drafts"})).json()
+    assert queued["total"] == 1 and queued["items"][0]["id"] == lead["id"]
+    await client.patch(ROOT + "/" + lead["id"], json={"reviewed":True})
+    assert (await client.get(ROOT)).json()["total"] == 1
+    queued = (await client.get(ROOT, params={"status":"drafts"})).json()
+    assert queued["total"] == 1 and queued["items"][0]["reviewed_at"]
+    assert (await client.get(ROOT, params={"status":"drafts", "q": "Second"})).json()["total"] == 0
+    assert (await client.post(ROOT + "/" + lead["id"] + "/draft")).json()["project_id"] == draft
+    assert (await client.get("/api/projects/" + draft)).json()["title"] == "Working headline"
+    assert (await client.post(ROOT + "/" + other["id"] + "/draft")).status_code == 404
+    await sign_in("mate@example.com")
+    assert (await client.get(ROOT, params={"status":"drafts"})).status_code == 404
+    client.cookies.clear()
+    assert (await client.get(ROOT, params={"status":"drafts"}, headers=key)).status_code == 401
