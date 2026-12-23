@@ -130,6 +130,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
   const [working, setWorking] = useState('');
   const [error, setError] = useState('');
   const [playback, setPlayback] = useState(emptyPlayback);
+  const [videoDuration, setVideoDuration] = useState(NaN);
   const [result, setResult] = useState<{ zip: Blob; video?: File; captionCues?: CaptionCue[]; captionError?: string }>();
   const selectedButton = useRef<HTMLButtonElement | null>(null);
   const rail = useRef<HTMLDivElement | null>(null);
@@ -170,7 +171,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
   const cutsChanged = () => {
     renderRevision.current++;
     setResult(undefined);
-    setPlayback(emptyPlayback);
+    setPlayback(emptyPlayback); setVideoDuration(NaN);
     setDraftStatus('Unsaved timeline changes.');
     setError('');
     onCutChange();
@@ -332,7 +333,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
     finally { setWorking(''); }
   };
   const make = async () => {
-    setError(''); setWorking('Rendering the cut…'); setResult(undefined); setPlayback(emptyPlayback);
+    setError(''); setWorking('Rendering the cut…'); setResult(undefined); setPlayback(emptyPlayback); setVideoDuration(NaN);
     const revision = ++renderRevision.current;
     try {
       const files = Object.fromEntries(selected.flatMap(s => {
@@ -477,10 +478,11 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
             <span className="cut-monitor-time">{frameLabel(frame)} / {frameLabel(total)}</span></div>
           <div className="cut-screen" data-format={format}>
             {resultUrl && mic.state === 'idle' ? <video ref={preview} src={resultUrl} controls playsInline
-              onLoadedMetadata={e => { setPlayback(emptyPlayback); e.currentTarget.currentTime = cursor / FPS; }}
+              onLoadedMetadata={e => { setPlayback(emptyPlayback); setVideoDuration(e.currentTarget.duration); e.currentTarget.currentTime = cursor / FPS; }}
+              onDurationChange={e => setVideoDuration(e.currentTarget.duration)}
               onPause={e => setPlayback(readPlayback(e.currentTarget))}
               onEnded={e => setPlayback(readPlayback(e.currentTarget))}
-              onError={() => setPlayback({ ...emptyPlayback, state: 'error' })}
+              onError={() => { setPlayback({ ...emptyPlayback, state: 'error' }); setVideoDuration(NaN); }}
               onTimeUpdate={e => {
                 setPlayback(readPlayback(e.currentTarget));
                 const at = Math.round(e.currentTarget.currentTime * FPS);
@@ -504,6 +506,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
           {result ? result.video ? <FinalCutReview key={renderRevision.current}
             gaps={finalGaps} playback={playback} busy={busy}
             captionCues={result.captionCues} captionError={result.captionError}
+            videoDuration={videoDuration} readPlayhead={() => preview.current?.currentTime ?? NaN}
             captionFilename={project.working_slug + '-' + format + '-captions.srt'}
             onSeekCaption={seconds => {
               if (!preview.current) return;

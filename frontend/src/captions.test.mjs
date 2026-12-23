@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseCaptionGuide, exportCaptionGuide, captionSeconds, validCaptionText} from './captions.ts';
+import {parseCaptionGuide, exportCaptionGuide, captionSeconds, captionTimecode, validateCaptionTiming, validCaptionText} from './captions.ts';
 import {kitCaptionGuide, kitVideo} from './voiceover.ts';
 const guide = '1\n00:00:00,000 --> 00:00:01,250\nयह एक परीक्षण है।\n\n2\n00:00:01,250 --> 00:00:03,000\nA second caption.\n';
 test('review preserves the exact cue timings, order and Hindi text', () => {
@@ -33,4 +33,32 @@ test('reads only the bounded stored caption entry after the MP4 and other entrie
   for (const parts of [zipEntry('different.srt',guide),zipEntry('../caption-guide.srt',guide),zipEntry('caption-guide.srt',guide,8),zipEntry('caption-guide.srt',guide,0,1),zipEntry('caption-guide.srt','a'.repeat(512*1024+1)),zipEntry('caption-guide.srt',new Uint8Array([255]))]) {
     await assert.rejects(kitCaptionGuide(new Blob(parts)));
   }
+});
+
+test('retimes a selected cue in exact milliseconds, preserving other cues and corrected text', () => {
+  const cues = parseCaptionGuide(guide);
+  const timing = {2: {start: captionTimecode(1.25 + .1), end: captionTimecode(2.937)}};
+  const updated = parseCaptionGuide(exportCaptionGuide(cues, {2:'Corrected narration'}, timing, 3));
+  assert.deepEqual(updated[0], cues[0]);
+  assert.deepEqual(updated[1], {id:2,start:'00:00:01,350',end:'00:00:02,937',text:'Corrected narration'});
+  assert.equal(captionTimecode(59.9996), '00:01:00,000');
+  assert.equal(captionTimecode(3600), '01:00:00,000');
+});
+test('invalid, overlapping, zero-length and out-of-video timing cannot be exported', () => {
+  const cues = parseCaptionGuide(guide);
+  const time = (start,end) => ({2: {start,end}});
+  for (const timing of [
+    time('00:00:01,249','00:00:03,000'),
+    time('00:00:02,000','00:00:02,000'),
+    time('00:00:03,000','00:00:02,000'),
+    time('00:00:02,000','00:00:03,001'),
+    time('bad','00:00:03,000'),
+  ]) {
+    assert.throws(()=>validateCaptionTiming(cues,timing,3));
+    assert.throws(()=>exportCaptionGuide(cues,{},timing,3));
+  }
+  for (const duration of [NaN, Infinity, 0, -1])
+    assert.throws(()=>exportCaptionGuide(cues,{},time('00:00:01,350','00:00:03,000'),duration));
+  for (const value of [NaN, Infinity, -0.001, 3600.001]) assert.throws(()=>captionTimecode(value));
+  assert.doesNotThrow(()=>validateCaptionTiming(cues,{},3));
 });
