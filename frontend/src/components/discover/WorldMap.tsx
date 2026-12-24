@@ -64,10 +64,10 @@ export const WorldMap: React.FC<Props> = ({ places, selected, onSelect }) => {
               style={{ left: spots[i].x, top: spots[i].y }}
               className="absolute w-8 h-8 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center hover:z-10"
             >
-              <span aria-hidden className={`absolute border-2 ${strait ? 'inset-1 rotate-45 rounded-sm' : 'inset-0.5 rounded-full'} ${on ? 'bg-accent border-surface' : 'bg-surface border-nav'}`} />
-              <span aria-hidden className={`relative text-xs font-semibold tabular-nums ${on ? 'text-surface' : 'text-ink'}`}>{place.count}</span>
+              <span aria-hidden className={`absolute border-2 ${strait ? 'inset-1 rotate-45 rounded-sm' : 'inset-0.5 rounded-full'} ${on ? 'bg-accent border-white' : 'bg-white border-nav'}`} />
+              <span aria-hidden className={`relative text-xs font-semibold tabular-nums ${on ? 'text-on-accent' : 'text-nav'}`}>{place.count}</span>
               {/* World view is too crowded for names; the zoomed views have room, except on phones. */}
-              {viewName !== 'World' && <span aria-hidden className={`hidden sm:block absolute ${spots[i].y > height - 40 ? 'bottom-full' : 'top-full'} ${spots[i].x < 64 ? 'left-0' : spots[i].x > width - 64 ? 'right-0' : 'left-1/2 -translate-x-1/2'} max-w-[8rem] truncate px-1 rounded bg-nav text-xs text-surface pointer-events-none`}>{place.label}</span>}
+              {viewName !== 'World' && <span aria-hidden className={`hidden sm:block absolute ${spots[i].y > height - 40 ? 'bottom-full' : 'top-full'} ${spots[i].x < 64 ? 'left-0' : spots[i].x > width - 64 ? 'right-0' : 'left-1/2 -translate-x-1/2'} max-w-[8rem] truncate px-1 rounded bg-nav text-xs text-white pointer-events-none`}>{place.label}</span>}
             </button>
           );
         })}

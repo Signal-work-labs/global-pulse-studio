@@ -3,10 +3,27 @@
 @tailwind utilities;
 
 @layer base {
-  html { color-scheme: light; }
+  :root {
+    color-scheme: light dark;
+    --c-page: 244 246 248; --c-surface: 255 255 255; --c-raised: 237 241 245; --c-line: 221 227 233;
+    --c-edge: 125 138 151; --c-ink: 23 33 43; --c-muted: 83 96 109; --c-idle: 233 237 241;
+    --c-accent: 11 92 173; --c-accent-strong: 8 71 133; --c-accent-soft: 230 240 250; --c-on-accent: 255 255 255;
+    --c-ok: 23 102 63; --c-ok-soft: 227 243 234; --c-warn: 122 75 0; --c-warn-soft: 253 241 216;
+    --c-bad: 165 33 26; --c-bad-soft: 252 232 230;
+  }
+  /* Follows the system setting; same roles, lighter status colours so they read on dark surfaces. */
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --c-page: 13 18 24; --c-surface: 22 29 37; --c-raised: 32 41 51; --c-line: 44 54 66;
+      --c-edge: 110 124 139; --c-ink: 228 233 238; --c-muted: 158 170 182; --c-idle: 38 48 59;
+      --c-accent: 116 172 235; --c-accent-strong: 152 196 243; --c-accent-soft: 20 38 59; --c-on-accent: 13 18 24;
+      --c-ok: 102 199 144; --c-ok-soft: 18 41 29; --c-warn: 226 182 96; --c-warn-soft: 45 35 17;
+      --c-bad: 241 140 130; --c-bad-soft: 52 23 26;
+    }
+  }
   body { @apply bg-page text-ink font-sans text-base antialiased min-h-screen; }
   :focus-visible { @apply outline outline-2 outline-offset-2 outline-accent; }
-  .on-nav :focus-visible { @apply outline-surface; }
+  .on-nav :focus-visible { @apply outline-white; }
   h1 { @apply text-xl sm:text-2xl font-semibold leading-tight text-balance; overflow-wrap: anywhere; }
   h2 { @apply text-base font-semibold leading-snug; }
   h3 { @apply text-sm font-semibold leading-snug; }
@@ -19,7 +36,7 @@
 
 @layer components {
   .btn { @apply inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[36px] px-3.5 rounded-md border border-edge bg-surface text-sm font-medium text-ink whitespace-nowrap transition-colors hover:bg-raised disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer; }
-  .btn-primary { @apply bg-accent border-accent text-surface hover:bg-accent-strong hover:border-accent-strong; }
+  .btn-primary { @apply bg-accent border-accent text-on-accent hover:bg-accent-strong hover:border-accent-strong; }
   .btn-danger { @apply border-bad text-bad; }
   .btn-text { @apply inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[32px] text-sm font-medium text-accent hover:text-accent-strong underline-offset-4 hover:underline disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer; }
   .btn-icon { @apply inline-flex items-center justify-center h-11 w-11 sm:h-9 sm:w-9 shrink-0 rounded-md text-muted hover:text-ink hover:bg-raised; }

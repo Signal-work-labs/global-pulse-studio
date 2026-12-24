@@ -27,7 +27,7 @@ interface Props {
 }
 
 const SignOut: React.FC<{ email: string }> = ({ email }) => (
-  <a href="/api/auth/logout" aria-label={`Sign out ${email}`} className="inline-flex items-center min-h-[44px] text-sm text-nav-ink hover:text-surface hover:underline">Sign out</a>
+  <a href="/api/auth/logout" aria-label={`Sign out ${email}`} className="inline-flex items-center min-h-[44px] text-sm text-nav-ink hover:text-white hover:underline">Sign out</a>
 );
 
 /** Sidebar on wide screens; a top bar with the same destinations below that. */
@@ -40,7 +40,7 @@ export const Navbar: React.FC<Props> = ({ activeTab, onTabChange, email, project
         key={tab}
         onClick={() => onTabChange(tab)}
         aria-current={on ? 'page' : undefined}
-        className={`flex w-full items-center gap-3 min-h-[40px] px-3 rounded-md text-sm font-medium ${on ? 'bg-nav-raised text-surface' : 'text-nav-ink hover:bg-nav-raised hover:text-surface'}`}
+        className={`flex w-full items-center gap-3 min-h-[40px] px-3 rounded-md text-sm font-medium ${on ? 'bg-nav-raised text-white' : 'text-nav-ink hover:bg-nav-raised hover:text-white'}`}
       >
         <Icon className="w-4 h-4 shrink-0" aria-hidden />
         {label}
@@ -48,7 +48,7 @@ export const Navbar: React.FC<Props> = ({ activeTab, onTabChange, email, project
     );
   };
   return (
-    <header className="on-nav bg-nav text-surface sticky top-0 z-40 lg:h-screen lg:w-60 lg:shrink-0">
+    <header className="on-nav bg-nav text-white sticky top-0 z-40 lg:h-screen lg:w-60 lg:shrink-0">
       <div className="hidden lg:flex flex-col h-full p-3 overflow-y-auto">
         <p className="px-3 py-3 font-semibold">Global Pulse Studio</p>
         <nav aria-label="Main" className="mt-2 space-y-6">
@@ -79,7 +79,7 @@ export const Navbar: React.FC<Props> = ({ activeTab, onTabChange, email, project
               key={tab}
               onClick={() => onTabChange(tab)}
               aria-current={activeTab === tab ? 'page' : undefined}
-              className={`min-h-[44px] shrink-0 border-b-2 text-sm font-medium ${activeTab === tab ? 'border-surface text-surface' : 'border-transparent text-nav-ink'}`}
+              className={`min-h-[44px] shrink-0 border-b-2 text-sm font-medium ${activeTab === tab ? 'border-white text-white' : 'border-transparent text-nav-ink'}`}
             >
               {TABS[tab].label}
             </button>
