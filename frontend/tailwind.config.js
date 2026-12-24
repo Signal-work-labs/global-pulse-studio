@@ -19,7 +19,7 @@ export default {
         muted: v('muted'),
         accent: { DEFAULT: v('accent'), strong: v('accent-strong'), soft: v('accent-soft') },
         'on-accent': v('on-accent'), // text on accent fills
-        nav: { DEFAULT: '#10233B', raised: '#1E3655', land: '#3A5675', ink: '#C9D5E3' }, // dark in both themes
+        nav: { DEFAULT: v('nav'), raised: v('nav-raised'), land: v('nav-land'), ink: v('nav-ink') }, // dark in both themes
         ok: { DEFAULT: v('ok'), soft: v('ok-soft') },
         warn: { DEFAULT: v('warn'), soft: v('warn-soft') },
         bad: { DEFAULT: v('bad'), soft: v('bad-soft') },
