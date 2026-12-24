@@ -14,12 +14,12 @@
 .cut-monitor { @apply flex flex-col gap-2 bg-page p-3; }
 .cut-monitor-heading { @apply flex items-baseline justify-between gap-3; }
 .cut-monitor-time { @apply shrink-0 text-xs tabular-nums text-muted; }
-.cut-screen { @apply flex min-w-0 items-center justify-center overflow-hidden rounded-md border border-line bg-ink; height: clamp(12rem, 33vh, 22rem); }
+.cut-screen { @apply flex min-w-0 items-center justify-center overflow-hidden rounded-md border border-line bg-nav; height: clamp(12rem, 33vh, 22rem); }
 .cut-screen img, .cut-screen video { @apply h-full max-w-full object-contain; }
 .cut-screen video { width: 100%; }
 .cut-screen[data-format="short"] img { aspect-ratio: 9 / 16; }
 .cut-screen[data-format="long"] img { aspect-ratio: 16 / 9; }
-.cut-screen-empty { @apply grid place-items-center gap-2 px-6 text-center text-sm text-surface; }
+.cut-screen-empty { @apply grid place-items-center gap-2 px-6 text-center text-sm text-white; }
 .cut-monitor-controls { @apply flex items-center gap-2; }
 .cut-seek { @apply min-w-0 flex-1; accent-color: theme('colors.accent.DEFAULT'); }
 .cut-preview-hint { @apply px-1 text-sm leading-relaxed text-muted; }

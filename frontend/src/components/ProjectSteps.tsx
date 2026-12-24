@@ -29,7 +29,7 @@ export const ProjectSteps: React.FC<{ readiness: ProjectReadiness; onStep: (step
             <li key={id} aria-current={on ? 'step' : undefined}>
               <button className={`inline-flex items-center gap-2 min-h-[44px] sm:min-h-[36px] text-sm hover:underline underline-offset-4 ${on ? 'font-semibold text-accent' : 'text-muted'}`} onClick={() => onStep(id)}>
                 {ok ? <CheckCircle2 className="w-5 h-5 text-ok" aria-hidden /> : (
-                  <span aria-hidden className={`inline-flex items-center justify-center w-5 h-5 rounded-full text-sm ${on ? 'bg-accent text-surface' : 'bg-idle'}`}>{i + 1}</span>
+                  <span aria-hidden className={`inline-flex items-center justify-center w-5 h-5 rounded-full text-sm ${on ? 'bg-accent text-on-accent' : 'bg-idle'}`}>{i + 1}</span>
                 )}
                 {label}{ok && <span className="sr-only"> (done)</span>}
               </button>

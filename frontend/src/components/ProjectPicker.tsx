@@ -6,7 +6,7 @@ interface Props { projects: Project[]; value: string | null; onSelect: (id: stri
 export const ProjectPicker: React.FC<Props> = ({ projects, value, onSelect, dark }) => (
   <select
     aria-label="Switch project"
-    className={`field ${dark ? 'border-nav-ink bg-nav text-surface' : ''}`}
+    className={`field ${dark ? 'border-nav-ink bg-nav text-white' : ''}`}
     value={value ?? ''}
     onChange={(e) => onSelect(e.target.value)}
   >
