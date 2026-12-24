@@ -1,0 +1,132 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '23 2 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pulse-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Install rendering prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg libfribidi0
+          ffmpeg -version
+          ffprobe -version
+      - name: Install hash-locked Python dependencies
+        working-directory: backend
+        run: |
+          python -m pip install --require-hashes -r requirements.txt
+          python -m pip check
+      - name: Run backend and real render tests
+        working-directory: backend
+        env:
+          GPS_DATABASE_URL: 'sqlite+aiosqlite:///:memory:'
+        run: |
+          python -c 'from app.services.render import toolchain_status; status=toolchain_status(); assert status["available"] and status["hindi_text"], status'
+          python -m pytest -q -rs --junitxml="$RUNNER_TEMP/pulse-tests.xml"
+          python -c 'import os, xml.etree.ElementTree as ET; skipped=ET.parse(os.path.join(os.environ["RUNNER_TEMP"], "pulse-tests.xml")).findall(".//testcase/skipped"); assert not skipped, f"{len(skipped)} tests skipped; render prerequisites must be available in CI"'
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Install locked dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Test and build
+        working-directory: frontend
+        run: |
+          npm test
+          npm run build
+
+  dependency-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Audit exact Python lock
+        run: |
+          python -m venv "$RUNNER_TEMP/pulse-audit"
+          "$RUNNER_TEMP/pulse-audit/bin/python" -m pip install pip-audit==2.10.1
+          # CVE-2026-137940 (Pillow ImageMath, no fixed release): the image deletes ImageMath (ops/pulse/Dockerfile).
+          "$RUNNER_TEMP/pulse-audit/bin/pip-audit" --strict --no-deps --disable-pip --ignore-vuln CVE-2026-137940 -r backend/requirements.txt
+      - name: Audit npm lock (moderate, high and critical findings fail)
+        working-directory: frontend
+        if: ${{ !cancelled() }}
+        run: npm audit --package-lock-only --audit-level=moderate
+
+  candidate-image:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build exact commit and smoke import as non-root
+        id: build
+        run: |
+          rev="$(git rev-parse HEAD)"
+          bash ops/pulse/build-image.sh "$rev"
+          printf 'image=pulse-web:reviewed-%s\n' "${rev:0:12}" >> "$GITHUB_OUTPUT"
+      - name: Exercise the actual candidate runtime (including FFmpeg and Hindi)
+        env:
+          CANDIDATE_IMAGE: ${{ steps.build.outputs.image }}
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/pulse-runtime.XXXXXX")"
+          chmod 1777 "$scratch"
+          docker run --rm --network none --cap-drop=ALL --security-opt=no-new-privileges \
+            --env GPS_DATABASE_URL='sqlite+aiosqlite:///:memory:' --env PYTHONDONTWRITEBYTECODE=1 \
+            --mount "type=bind,source=$scratch,target=/tmp" \
+            --mount "type=bind,source=$PWD/backend/tests,target=/app/backend/tests,readonly" \
+            --mount "type=bind,source=$PWD/scripts/india_story_preview.py,target=/app/scripts/india_story_preview.py,readonly" \
+            --entrypoint python "$CANDIDATE_IMAGE" -c 'import os; from app.services.render import toolchain_status; s=toolchain_status(); assert os.getuid()==1000 and os.getgid()==1000 and s["available"] and s["hindi_text"], s; import pytest; raise SystemExit(pytest.main(["-q", "-rs", "-p", "no:cacheprovider", "--junitxml=/tmp/pulse-tests.xml", "tests"]))'
+          python3 -c 'import sys, xml.etree.ElementTree as E; assert not E.parse(sys.argv[1]).findall(".//testcase/skipped"), "Candidate runtime skipped tests"' "$scratch/pulse-tests.xml"
+      - name: Scan candidate image for high and critical vulnerabilities
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: ${{ steps.build.outputs.image }}
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: false
+          output-format: table
+          cache-db: false
+          grype-version: 'v0.122.1'

@@ -224,7 +224,7 @@ def _cover(path: Path):
     from PIL import Image, ImageOps
 
     try:
-        with Image.open(path) as raw:
+        with Image.open(path, formats=["JPEG", "PNG", "WEBP"]) as raw:
             img = ImageOps.exif_transpose(raw).convert("RGB")
     except Exception:
         return None

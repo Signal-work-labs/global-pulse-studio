@@ -197,7 +197,7 @@ def _staged_visual(shot, bounds):
 
     if path := (shot.get("media_asset") or {}).get("file_path"):
         try:
-            with Image.open(path) as asset:
+            with Image.open(path, formats=["JPEG", "PNG", "WEBP"]) as asset:
                 source = ImageOps.exif_transpose(asset).convert("RGB")
                 return ImageOps.contain(source, bounds, Image.Resampling.LANCZOS)
         except (OSError, ValueError, Image.DecompressionBombError):
