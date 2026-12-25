@@ -106,6 +106,13 @@ jobs:
           rev="$(git rev-parse HEAD)"
           bash ops/pulse/build-image.sh "$rev"
           printf 'image=pulse-web:reviewed-%s\n' "${rev:0:12}" >> "$GITHUB_OUTPUT"
+      - name: Verify native runtime mitigation boundaries and record binary hashes
+        env:
+          CANDIDATE_IMAGE: ${{ steps.build.outputs.image }}
+        run: |
+          docker run --rm --network none --cap-drop=ALL --security-opt=no-new-privileges \
+            --mount "type=bind,source=$PWD/ops/pulse/check-runtime-security.py,target=/tmp/check-runtime-security.py,readonly" \
+            --entrypoint python "$CANDIDATE_IMAGE" /tmp/check-runtime-security.py
       - name: Exercise the actual candidate runtime (including FFmpeg and Hindi)
         env:
           CANDIDATE_IMAGE: ${{ steps.build.outputs.image }}

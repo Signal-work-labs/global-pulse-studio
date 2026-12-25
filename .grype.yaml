@@ -1,8 +1,0 @@
-# Accepted findings with no fixed release. Remove each once a fix ships.
-ignore:
-  # SQLite FTS5 heap overflows. The image loads its own SQLite built without FTS5 (ops/pulse/Dockerfile);
-  # Alpine's sqlite-libs stays installed only because the Python base image depends on it.
-  - vulnerability: CVE-2026-154739
-    package: {name: sqlite-libs}
-  - vulnerability: CVE-2026-154740
-    package: {name: sqlite-libs}
