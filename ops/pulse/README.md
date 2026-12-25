@@ -44,3 +44,25 @@ rollout, inspect the image, mounts, and public `/api/health`. Keep the saved
 controller for adoption rollback. If image rollback cannot be verified,
 investigate under the same lock using the retained tag instead of rebuilding
 repeatedly. Review incompatible data migrations separately before any deploy.
+
+### Native source-build security review
+
+The runtime uses hash-pinned, source-built SQLite without FTS5. It preserves
+the Python base image's other shared-library dependencies via normal APK
+dependency resolution and removes the redundant vendor `sqlite-libs`
+package (rather than hiding its findings). The image build and CI assert the
+actual loaded path, absence of the redundant library and inability to
+create an FTS5 table. Grype's two FTS5 exceptions are removed; the existing
+high/critical gate still applies to all detected packages.
+
+FFmpeg's input archive is hash-pinned in the Dockerfile. CI checks the exact
+compiled filter and protocol inventory and logs the candidate binaries'
+SHA-256 hashes and version. Native source builds must still be checked
+against upstream advisories when reviewing new releases; a package scan
+does not establish complete source-level coverage.
+
+Pillow CVE-2026-137940 (ImageMath) still has no published fixed PyPI release
+as of 2026-12-25. The existing exception is unchanged; the build and CI assert
+both affected modules are absent. Upgrade to the published fixed wheel,
+verify the hash lock and remove that exception when available. This is an
+explicit residual advisory, not a claim of zero vulnerabilities.

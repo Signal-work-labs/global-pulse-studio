@@ -30,7 +30,8 @@ RUN ./configure --prefix=/opt/ffmpeg --disable-everything --disable-autodetect -
     && make -j"$(nproc)" && make install
 
 # SQLite without FTS5, which has heap overflows with no fixed release (CVE-2026-154739, -154740). Python's sqlite3
-# loads this from /usr/local/lib ahead of Alpine's copy; Pulse never makes full-text tables.
+# loads this from /usr/local/lib; Pulse never makes full-text tables.
+# The final stage removes Alpine's redundant vulnerable sqlite-libs package normally via APK.
 FROM python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b AS sqlite
 # shortcut: pinned by hand like FFmpeg; move back to Alpine's sqlite-libs once a release fixes FTS5.
 ARG SQLITE_TARBALL=2026/sqlite-autoconf-3550000.tar.gz
@@ -47,7 +48,24 @@ FROM python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15e
 RUN apk upgrade --no-cache && apk add --no-cache x264-libs fribidi
 COPY --from=ffmpeg /opt/ffmpeg/bin/ffmpeg /opt/ffmpeg/bin/ffprobe /usr/local/bin/
 COPY --from=sqlite /opt/sqlite/lib/libsqlite3.so.0 /usr/local/lib/
-RUN python -c 'import sqlite3; c = sqlite3.connect(":memory:"); v = c.execute("select sqlite_version()").fetchone()[0]; opts = {r[0] for r in c.execute("pragma compile_options")}; assert v == "3.55.0" and "ENABLE_FTS5" not in opts, (v, opts)' \
+# Preserve every other Python ELF runtime dependency, including architecture-specific
+# musl, before removing the original virtual package. Verify there are no non-SONAME
+# dependencies to silently drop and that APK removed the redundant package and files.
+# This is ordinary dependency resolution, not --force or package metadata editing.
+RUN set -eu; \
+    apk info -e .python-rundeps; \
+    apk info -R .python-rundeps >/tmp/python-rundeps; \
+    all_deps="$(awk '/ depends on:$/ {found=1; next} found && NF {print}' /tmp/python-rundeps)"; \
+    test "$(printf '%s\n' "$all_deps" | grep -c '^so:libsqlite3[.]so[.]0$')" = 1; \
+    test "$(printf '%s\n' "$all_deps" | grep -vc '^so:' || true)" = 0; \
+    deps="$(printf '%s\n' "$all_deps" | grep -v '^so:libsqlite3[.]so[.]0$')"; \
+    test -n "$deps"; \
+    apk add --no-cache --virtual .pulse-python-rundeps $deps; \
+    apk del --no-cache .python-rundeps; \
+    if apk info -e sqlite-libs; then echo 'Unexpected system SQLite dependency' >&2; exit 1; fi; \
+    test -z "$(find /usr/lib /lib -name 'libsqlite3.so*' -print)"; \
+    rm /tmp/python-rundeps
+RUN python -c 'import sqlite3; c = sqlite3.connect(":memory:"); v = c.execute("select sqlite_version()").fetchone()[0]; opts = {r[0] for r in c.execute("pragma compile_options")}; assert v == "3.55.0" and "ENABLE_FTS5" not in opts, (v, opts); libs={line.split()[-1] for line in open("/proc/self/maps") if "/libsqlite3.so" in line}; assert libs == {"/usr/local/lib/libsqlite3.so.0"}, libs' \
     && ! python -c 'import sqlite3; sqlite3.connect(":memory:").execute("create virtual table t using fts5(x)")' 2>/dev/null
 WORKDIR /app/backend
 COPY backend/requirements.txt .
