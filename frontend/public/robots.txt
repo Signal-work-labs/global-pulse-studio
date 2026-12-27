@@ -1,0 +1,10 @@
+User-agent: *
+Disallow: /
+Allow: /welcome/$
+Allow: /welcome/research.jpg$
+Allow: /welcome/script.jpg$
+Allow: /welcome/timeline.jpg$
+Allow: /robots.txt$
+Allow: /sitemap.xml$
+
+Sitemap: https://pulse.signalworklabs.dev/sitemap.xml
