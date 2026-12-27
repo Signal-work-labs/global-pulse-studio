@@ -2,6 +2,7 @@
 import base64
 import json
 import time
+import xml.etree.ElementTree as ET
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -75,6 +76,7 @@ async def test_every_route_needs_a_session_except_the_public_ones(client: AsyncC
             continue
         res = await client.request(method, path)
         assert res.status_code == 401, (method, path)
+        assert res.headers["x-robots-tag"] == "noindex, nofollow", (method, path)
         checked += 1
     assert checked > 40
 
@@ -228,6 +230,8 @@ async def test_welcome_is_static_public_and_session_independent(client: AsyncCli
         "/welcome/research.jpg": "image/jpeg",
         "/welcome/script.jpg": "image/jpeg",
         "/welcome/timeline.jpg": "image/jpeg",
+        "/robots.txt": "text/plain",
+        "/sitemap.xml": "application/xml",
     }
     for path, content_type in pages.items():
         first = await client.get(path, headers={"Accept": "text/html"})
@@ -237,6 +241,7 @@ async def test_welcome_is_static_public_and_session_independent(client: AsyncCli
         assert "default-src 'none'" in first.headers["content-security-policy"]
         assert "frame-ancestors 'none'" in first.headers["content-security-policy"]
         assert "set-cookie" not in first.headers
+        assert "x-robots-tag" not in first.headers
         # Even an invalid login cookie cannot change the bytes or trigger identity resolution.
         client.cookies.set(auth.SESSION_COOKIE, "invalid")
         second = await client.get(path)
@@ -250,8 +255,22 @@ async def test_welcome_is_static_public_and_session_independent(client: AsyncCli
             assert '<script' not in first.text
             assert 'Fictional sample' in first.text
             assert 'href="/api/auth/login"' in first.text
-        else:
+        elif content_type == "image/jpeg":
             assert first.content[:2] == b"\xff\xd8"
+        elif content_type == "text/plain":
+            assert first.text.splitlines() == [
+                "User-agent: *", "Disallow: /",
+                "Allow: /welcome/$",
+                "Allow: /welcome/research.jpg$",
+                "Allow: /welcome/script.jpg$",
+                "Allow: /welcome/timeline.jpg$",
+                "Allow: /robots.txt$",
+                "Allow: /sitemap.xml$", "",
+                "Sitemap: https://pulse.signalworklabs.dev/sitemap.xml",
+            ]
+        else:
+            urls = ET.fromstring(first.content).findall("{*}url/{*}loc")
+            assert [url.text for url in urls] == ["https://pulse.signalworklabs.dev/welcome/"]
 
 
 @pytest.mark.asyncio
@@ -260,9 +279,35 @@ async def test_welcome_does_not_open_other_paths_or_methods(client: AsyncClient,
                  "/assets/private.js", "/api/projects", "/openapi.json", "/"):
         res = await client.get(path)
         assert res.status_code == 401 and res.headers["cache-control"] == "no-store", path
+        assert res.headers["x-robots-tag"] == "noindex, nofollow", path
     for method in ("POST", "PUT", "PATCH", "DELETE"):
-        for path in ("/welcome/", "/welcome/research.jpg"):
+        for path in ("/welcome/", "/welcome/research.jpg", "/robots.txt", "/sitemap.xml"):
             res = await client.request(method, path)
             assert res.status_code == 401, (method, path)
+            assert res.headers["x-robots-tag"] == "noindex, nofollow"
     res = await client.get("/", headers={"Accept": "text/html"})
     assert res.status_code == 302 and res.headers["location"] == "/api/auth/login"
+    assert res.headers["x-robots-tag"] == "noindex, nofollow"
+    login = await client.get("/api/auth/login")
+    assert login.status_code == 200
+    assert login.headers["x-robots-tag"] == "noindex, nofollow"
+
+
+@pytest.mark.asyncio
+async def test_signed_in_workspace_is_not_indexable(client: AsyncClient, google):
+    client.cookies.set(auth.SESSION_COOKIE, await auth.issue_session("editor@example.com", 60))
+    private_api = await client.get("/api/projects")
+    assert private_api.status_code == 200
+    assert private_api.headers["x-robots-tag"] == "noindex, nofollow"
+    assert private_api.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.asyncio
+async def test_missing_public_files_remain_noindex(client: AsyncClient, google, monkeypatch, tmp_path):
+    from app import main
+    monkeypatch.setattr(main, "FRONTEND_DIST", tmp_path / "missing-dist")
+    monkeypatch.setattr(main, "FRONTEND_DIR", tmp_path / "missing-source")
+    for path in ("/welcome/", "/welcome/research.jpg", "/robots.txt", "/sitemap.xml"):
+        res = await client.get(path)
+        assert res.status_code == 404
+        assert res.headers["x-robots-tag"] == "noindex, nofollow"

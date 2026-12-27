@@ -42,14 +42,17 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Public welcome is a fixed, account-independent HTML file and three fictional
-# screenshots. Never mount a public directory or allow arbitrary paths.
-WELCOME_FILES = {
-    "/welcome/": ("index.html", "text/html"),
-    "/welcome/research.jpg": ("research.jpg", "image/jpeg"),
-    "/welcome/script.jpg": ("script.jpg", "image/jpeg"),
-    "/welcome/timeline.jpg": ("timeline.jpg", "image/jpeg"),
+# Public search and welcome documents are fixed, account-independent files.
+# Never mount a public directory or allow arbitrary paths.
+PUBLIC_STATIC_FILES = {
+    "/welcome/": ("welcome/index.html", "text/html"),
+    "/welcome/research.jpg": ("welcome/research.jpg", "image/jpeg"),
+    "/welcome/script.jpg": ("welcome/script.jpg", "image/jpeg"),
+    "/welcome/timeline.jpg": ("welcome/timeline.jpg", "image/jpeg"),
+    "/robots.txt": ("robots.txt", "text/plain"),
+    "/sitemap.xml": ("sitemap.xml", "application/xml"),
 }
+NOINDEX = {"X-Robots-Tag": "noindex, nofollow"}
 
 # The only other routes reachable without a session: the health probe and sign-in itself.
 PUBLIC_PATHS = {"/api/health"} | {f"/api/auth/{name}" for name in ("login", "google", "callback", "me", "logout")}
@@ -57,13 +60,19 @@ PUBLIC_PATHS = {"/api/health"} | {f"/api/auth/{name}" for name in ("login", "goo
 
 @app.middleware("http")
 async def require_login(request: Request, call_next):
-    # A welcome asset never resolves a session or reads project data.
-    if request.method in {"GET", "HEAD"} and request.url.path in WELCOME_FILES:
-        return await call_next(request)
+    # Public static documents never resolve a session or read project data.
+    # Even a missing public file must not become indexable as an error page.
+    if request.method in {"GET", "HEAD"} and request.url.path in PUBLIC_STATIC_FILES:
+        response = await call_next(request)
+        if response.status_code != 200:
+            response.headers.update(NOINDEX)
+        return response
     # Machine ingress bypasses only the browser cookie gate. Its router validates
     # the dedicated write-only bearer before reading the request body.
     if request.method == "POST" and request.url.path in {RBI_INGEST_PATH, INDIA_INGEST_PATH}:
-        return await call_next(request)
+        response = await call_next(request)
+        response.headers.update(NOINDEX)
+        return response
     needs_identity = request.url.path not in PUBLIC_PATHS or request.url.path in {"/api/auth/login", "/api/auth/me"}
     if needs_identity:
         request.state.studio_session_email = await auth.resolve_session_email(request)
@@ -72,10 +81,11 @@ async def require_login(request: Request, call_next):
         # API responses and auth redirects may contain account data or set cookies.
         if request.url.path.startswith("/api/") and request.url.path != "/api/health":
             response.headers["Cache-Control"] = "no-store"
+        response.headers.update(NOINDEX)
         return response
     if request.method == "GET" and "text/html" in request.headers.get("accept", "") and not request.url.path.startswith("/api/"):
-        return RedirectResponse("/api/auth/login", status_code=302, headers={"Cache-Control": "no-store"})
-    return JSONResponse(status_code=401, content={"detail": "Sign in required."}, headers={"Cache-Control": "no-store"})
+        return RedirectResponse("/api/auth/login", status_code=302, headers={"Cache-Control": "no-store", **NOINDEX})
+    return JSONResponse(status_code=401, content={"detail": "Sign in required."}, headers={"Cache-Control": "no-store", **NOINDEX})
 
 
 # CORS configuration (added after auth so it wraps it and preflights stay unauthenticated)
@@ -103,16 +113,18 @@ if FRONTEND_DIST.exists() and (FRONTEND_DIST / "assets").exists():
 
 @app.api_route("/welcome/", methods=["GET", "HEAD"], include_in_schema=False)
 @app.api_route("/welcome/{asset}", methods=["GET", "HEAD"], include_in_schema=False)
-async def welcome(request: Request):
-    entry = WELCOME_FILES.get(request.url.path)
+@app.api_route("/robots.txt", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/sitemap.xml", methods=["GET", "HEAD"], include_in_schema=False)
+async def public_static(request: Request):
+    entry = PUBLIC_STATIC_FILES.get(request.url.path)
     if entry is None:
         raise HTTPException(status_code=404)
     filename, media_type = entry
     # Vite copies public/ to dist/ for production. The source fallback keeps
     # source-only local development and backend-only CI testable.
-    path = FRONTEND_DIST / "welcome" / filename
+    path = FRONTEND_DIST / filename
     if not path.is_file():
-        path = FRONTEND_DIR / "public" / "welcome" / filename
+        path = FRONTEND_DIR / "public" / filename
     if not path.is_file():
         raise HTTPException(status_code=404)
     return FileResponse(path, media_type=media_type, headers={
