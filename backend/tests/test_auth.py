@@ -215,3 +215,54 @@ async def test_unreachable_google_is_502(client: AsyncClient, google, monkeypatc
     res = await client.get("/api/auth/callback", params={"code": "c", "state": query["state"]})
     assert res.status_code == 502
     assert auth.SESSION_COOKIE not in res.cookies
+
+
+@pytest.mark.asyncio
+async def test_welcome_is_static_public_and_session_independent(client: AsyncClient, google, monkeypatch):
+    async def unexpected_identity(_request):
+        pytest.fail("Static welcome must not resolve a session")
+
+    monkeypatch.setattr(auth, "resolve_session_email", unexpected_identity)
+    pages = {
+        "/welcome/": "text/html",
+        "/welcome/research.jpg": "image/jpeg",
+        "/welcome/script.jpg": "image/jpeg",
+        "/welcome/timeline.jpg": "image/jpeg",
+    }
+    for path, content_type in pages.items():
+        first = await client.get(path, headers={"Accept": "text/html"})
+        assert first.status_code == 200
+        assert first.headers["content-type"].startswith(content_type)
+        assert first.headers["x-content-type-options"] == "nosniff"
+        assert "default-src 'none'" in first.headers["content-security-policy"]
+        assert "frame-ancestors 'none'" in first.headers["content-security-policy"]
+        assert "set-cookie" not in first.headers
+        # Even an invalid login cookie cannot change the bytes or trigger identity resolution.
+        client.cookies.set(auth.SESSION_COOKIE, "invalid")
+        second = await client.get(path)
+        client.cookies.clear()
+        assert second.status_code == 200
+        assert second.content == first.content
+        head = await client.head(path)
+        assert head.status_code == 200 and not head.content
+        if content_type == "text/html":
+            assert "https://pulse.signalworklabs.dev/welcome/" in first.text
+            assert '<script' not in first.text
+            assert 'Fictional sample' in first.text
+            assert 'href="/api/auth/login"' in first.text
+        else:
+            assert first.content[:2] == b"\xff\xd8"
+
+
+@pytest.mark.asyncio
+async def test_welcome_does_not_open_other_paths_or_methods(client: AsyncClient, google):
+    for path in ("/welcome/index.html", "/welcome/private.jpg", "/welcome/research.jpg/extra",
+                 "/assets/private.js", "/api/projects", "/openapi.json", "/"):
+        res = await client.get(path)
+        assert res.status_code == 401 and res.headers["cache-control"] == "no-store", path
+    for method in ("POST", "PUT", "PATCH", "DELETE"):
+        for path in ("/welcome/", "/welcome/research.jpg"):
+            res = await client.request(method, path)
+            assert res.status_code == 401, (method, path)
+    res = await client.get("/", headers={"Accept": "text/html"})
+    assert res.status_code == 302 and res.headers["location"] == "/api/auth/login"

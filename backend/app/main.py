@@ -2,7 +2,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -42,12 +42,24 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# The only routes reachable without a session: the health probe and sign-in itself.
+# Public welcome is a fixed, account-independent HTML file and three fictional
+# screenshots. Never mount a public directory or allow arbitrary paths.
+WELCOME_FILES = {
+    "/welcome/": ("index.html", "text/html"),
+    "/welcome/research.jpg": ("research.jpg", "image/jpeg"),
+    "/welcome/script.jpg": ("script.jpg", "image/jpeg"),
+    "/welcome/timeline.jpg": ("timeline.jpg", "image/jpeg"),
+}
+
+# The only other routes reachable without a session: the health probe and sign-in itself.
 PUBLIC_PATHS = {"/api/health"} | {f"/api/auth/{name}" for name in ("login", "google", "callback", "me", "logout")}
 
 
 @app.middleware("http")
 async def require_login(request: Request, call_next):
+    # A welcome asset never resolves a session or reads project data.
+    if request.method in {"GET", "HEAD"} and request.url.path in WELCOME_FILES:
+        return await call_next(request)
     # Machine ingress bypasses only the browser cookie gate. Its router validates
     # the dedicated write-only bearer before reading the request body.
     if request.method == "POST" and request.url.path in {RBI_INGEST_PATH, INDIA_INGEST_PATH}:
@@ -87,6 +99,31 @@ app.include_router(research_inbox_router)
 # Mount Vite production assets (only the built bundle; never the frontend source tree)
 if FRONTEND_DIST.exists() and (FRONTEND_DIST / "assets").exists():
     app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
+
+
+@app.api_route("/welcome/", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/welcome/{asset}", methods=["GET", "HEAD"], include_in_schema=False)
+async def welcome(request: Request):
+    entry = WELCOME_FILES.get(request.url.path)
+    if entry is None:
+        raise HTTPException(status_code=404)
+    filename, media_type = entry
+    # Vite copies public/ to dist/ for production. The source fallback keeps
+    # source-only local development and backend-only CI testable.
+    path = FRONTEND_DIST / "welcome" / filename
+    if not path.is_file():
+        path = FRONTEND_DIR / "public" / "welcome" / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404)
+    return FileResponse(path, media_type=media_type, headers={
+        "Cache-Control": "public, max-age=300",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": (
+            "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; "
+            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        ),
+    })
 
 
 @app.get("/")

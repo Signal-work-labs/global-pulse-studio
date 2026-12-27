@@ -157,7 +157,7 @@ echo 'GPS_ARCHIVE_ORG_KEYS=access:secret' >> backend/.env
 ```
 
 ### Required: Sign in with Google
-Every page and API route needs a signed-in user. Only the email addresses you list get in, and the app stays locked until this is configured. Only the sign-in routes and the `/api/health` probe are public.
+The dashboard and private API routes need a signed-in user. Only the email addresses you list get in, and the app stays locked until this is configured. The static public `/welcome/` page, its three fictional preview images, sign-in routes and the `/api/health` probe do not require a session. The welcome page is independent of project data; its screenshots show the built frontend with a mocked fictional ferry proposal.
 
 1. In [Google Cloud Console → APIs & Services → Credentials](https://console.cloud.google.com/apis/credentials), create an **OAuth client ID** of type **Web application**. Add these authorized redirect URIs:
    - `http://localhost:5173/api/auth/callback` for the Vite dev server;
