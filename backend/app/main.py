@@ -12,6 +12,7 @@ from app.config import settings
 from app.database import init_db
 from app.routers import health_router, radar_router, projects_router
 from app.routers.radar import scheduled_scans
+from app.routers.content_desk import router as content_desk_router
 from app.routers.edit_sessions import router as edit_sessions_router
 from app.routers.render_jobs import router as render_jobs_router, worker as render_jobs_worker
 from app.routers.research_inbox import INDIA_INGEST_PATH, INGEST_PATH as RBI_INGEST_PATH, router as research_inbox_router
@@ -103,6 +104,7 @@ app.include_router(auth.router)
 app.include_router(radar_router)
 app.include_router(projects_router)
 app.include_router(edit_sessions_router)
+app.include_router(content_desk_router)
 app.include_router(render_jobs_router)
 app.include_router(research_inbox_router)
 

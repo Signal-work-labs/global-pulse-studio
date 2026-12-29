@@ -5,6 +5,7 @@ import { Investigations } from './components/Investigations';
 import { Discover } from './components/discover/Discover';
 import { Research } from './components/research/Research';
 import { ScriptScreen } from './components/script/ScriptScreen';
+import { ContentDesk } from './components/ContentDesk';
 import { Projects } from './components/Projects';
 import { Feeds } from './components/feeds/Feeds';
 import { Toast, ToastMessage } from './components/Toast';
@@ -14,7 +15,7 @@ import { StepId } from './steps';
 import { api } from './api/client';
 import { IsAdmin } from './me';
 
-const TABS: ActiveTab[] = ['radar', 'projects', 'warroom', 'studio', 'sources', 'investigations']; // old #/india links fall back to Discover
+const TABS: ActiveTab[] = ['radar', 'projects', 'warroom', 'studio', 'sources', 'investigations', 'content']; // old #/india links fall back to Discover
 
 // URL hash mirrors the view (#/warroom/proj_123) so refresh, bookmarks and back/forward work.
 const parseHash = (): { tab: ActiveTab; projectId: string | null } => {
@@ -443,6 +444,7 @@ export const App: React.FC<{ me: { email: string | null; is_admin: boolean } }> 
           <Investigations onNewProject={title => { setInvestigationTitle(title); setNewProjectOpen(true); }} />
         </div>}
         {activeTab === 'projects' && <Projects email={me.email} onNewProject={context.onNewProject} onOpen={(id, step) => { setActiveProjectId(id); handleStep(step); }} />}
+        {activeTab === 'content' && <ContentDesk onOpenScript={id => { setActiveProjectId(id); setActiveTab('studio'); }} onNewProject={context.onNewProject} />}
         {activeTab === 'sources' && (
           <Feeds
             sources={sources}

@@ -1,3 +1,4 @@
+import type { Desk, Editions, Edition, EditionInput, Format, Playbook } from '../contentDesk';
 import type { ScriptBriefContext } from '../types';
 import type { CutScene, VideoFormat } from '../voiceover';
 import {
@@ -100,7 +101,22 @@ export interface IndiaResearchLead {
   has_draft: boolean;
 }
 
+const deskPath = (project: string, format?: Format) => `${API_BASE}/content-desk/projects/${encodeURIComponent(project)}${format ? '/' + format : ''}`;
+const jsonPut = (value: unknown): RequestInit => ({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) });
+
 export const api = {
+  async getContentDesk(): Promise<Desk> { return handleResponse(await fetch(`${API_BASE}/content-desk`)); },
+  async getDeskEditions(project: string): Promise<Editions> { return handleResponse(await fetch(deskPath(project))); },
+  async saveDeskEdition(project: string, format: Format, value: EditionInput): Promise<Edition> {
+    return handleResponse(await fetch(deskPath(project, format), jsonPut(value)));
+  },
+  async getPlaybook(): Promise<Playbook> { return handleResponse(await fetch(`${API_BASE}/content-desk/playbook`)); },
+  async savePlaybook(value: Playbook): Promise<Playbook> { return handleResponse(await fetch(`${API_BASE}/content-desk/playbook`, jsonPut(value))); },
+  async exportDeskEdition(project: string, format: Format): Promise<Blob> {
+    const res = await fetch(deskPath(project, format) + '/export');
+    if (!res.ok) throw await apiError(res);
+    return res.blob();
+  },
   async listIndiaResearchLeads(status: ResearchStatus, source: ResearchSource = 'all', signal?: AbortSignal, filter?: {q: string; offset: number; pageSize: number}): Promise<ResearchPage> {
     const query = new URLSearchParams({status, source});
     if (filter) {

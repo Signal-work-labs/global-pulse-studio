@@ -1,21 +1,22 @@
 import React from 'react';
-import { Compass, FolderOpen, FileText, FlaskConical, Landmark, Rss } from 'lucide-react';
+import { Compass, FolderOpen, FileText, FlaskConical, Landmark, Rss, CalendarDays } from 'lucide-react';
 import { Project } from '../types';
 import { ProjectPicker } from './ProjectPicker';
 
 // Internal ids are kept stable so existing #/warroom/... links keep working.
-export type ActiveTab = 'radar' | 'projects' | 'warroom' | 'studio' | 'sources' | 'investigations';
+export type ActiveTab = 'radar' | 'projects' | 'warroom' | 'studio' | 'sources' | 'investigations' | 'content';
 
 const TABS = {
   radar: { label: 'News', Icon: Compass },
   investigations: { label: 'Investigations', Icon: Landmark },
   projects: { label: 'Projects', Icon: FolderOpen },
+  content: { label: 'Content Desk', Icon: CalendarDays },
   sources: { label: 'Feeds', Icon: Rss },
   warroom: { label: 'Research', Icon: FlaskConical },
   studio: { label: 'Script', Icon: FileText },
 };
 export const TAB_NAMES = Object.fromEntries(Object.entries(TABS).map(([id, t]) => [id, t.label])) as Record<ActiveTab, string>;
-const MOBILE: ActiveTab[] = ['radar', 'investigations', 'projects', 'warroom', 'studio', 'sources'];
+const MOBILE: ActiveTab[] = ['radar', 'investigations', 'projects', 'content', 'warroom', 'studio', 'sources'];
 
 interface Props {
   activeTab: ActiveTab;
@@ -52,7 +53,7 @@ export const Navbar: React.FC<Props> = ({ activeTab, onTabChange, email, project
       <div className="hidden lg:flex flex-col h-full p-3 overflow-y-auto">
         <p className="px-3 py-3 font-semibold">Global Pulse Studio</p>
         <nav aria-label="Main" className="mt-2 space-y-6">
-          <div className="space-y-1">{item('radar')}{item('investigations')}{item('projects')}{item('sources')}</div>
+          <div className="space-y-1">{item('radar')}{item('investigations')}{item('projects')}{item('content')}{item('sources')}</div>
           <div className="space-y-1">
             <p className="px-3 pb-1 text-sm text-nav-ink">Current project</p>
             {projects.length > 0 && (
