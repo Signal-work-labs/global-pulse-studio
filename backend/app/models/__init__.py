@@ -11,3 +11,5 @@ __all__ = [
     "Dossier",
     "ScriptOutline",
 ]
+
+from app.models.content_desk import ContentEdition, EditorialPlaybook  # noqa: F401
