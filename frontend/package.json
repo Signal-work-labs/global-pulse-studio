@@ -22,7 +22,7 @@
     "postcss": "^8.5.2",
     "tailwindcss": "^3.4.17",
     "typescript": "7.1.2",
-    "vite": "^8.4.5"
+    "vite": "^8.4.6"
   },
   "overrides": {
     "semver": "^6.3.2"
