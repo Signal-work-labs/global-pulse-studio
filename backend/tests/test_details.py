@@ -76,7 +76,13 @@ def fake_web(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_check_details_people_and_stats(fake_web):
+async def test_check_details_people_and_stats(fake_web, monkeypatch):
+    from datetime import datetime, timezone
+    class FixtureClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 10, tzinfo=timezone.utc)
+    monkeypatch.setattr(details, "datetime", FixtureClock)
     fake_web(_fake_services())
     text = "Iranian President Masoud Pezeshkian said inflation in Iran reached seventy-five percent. Iran agreed."
     result = await details.check_details(text, SOURCES)
@@ -87,6 +93,7 @@ async def test_check_details_people_and_stats(fake_web):
     # Years after this one are left out; this year's IMF figure is marked as an estimate.
     years = [(v["source"], v["year"], v["estimate"]) for v in stat["values"]]
     assert ("IMF", 2027, False) not in years and ("IMF", 2027, True) not in years
+    assert ("IMF", 2026, True) in years
     assert result["errors"] == []
 
 

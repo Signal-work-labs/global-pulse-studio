@@ -16,6 +16,7 @@ import { RenderHistory } from './RenderHistory';
 import { TakeLevelCheck } from './TakeLevelCheck';
 import { reviewGaps } from '../../finalReview';
 import { emptyPlayback, readPlayback } from '../../playbackReview';
+import { formatName, limits, type Format } from '../../contentDesk';
 import { changedSourceIds, hasChangedSource } from '../../trust';
 
 interface Take {
@@ -48,6 +49,7 @@ async function fingerprint(value: string): Promise<string> {
 }
 interface Props {
   open: boolean; project: Project; script: NarrationScript | null; pkg: ProjectProductionPackage | null;
+  edition?: { format: Format; token: string };
   sceneBusy: boolean; onStageVisual: (shot: number, title: string) => void;
   onUploadVisual: (shot: number, file: File, credit?: string) => void;
   onScript: (shot?: ProductionShot) => void; onPublish: (video: File) => void; onCutChange: () => void;
@@ -98,15 +100,16 @@ function audioDuration(file: File) {
   });
 }
 
-export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg, sceneBusy, onStageVisual, onUploadVisual, onScript, onPublish, onCutChange }) => {
+export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg, edition, sceneBusy, onStageVisual, onUploadVisual, onScript, onPublish, onCutChange }) => {
   const zoomSteps = [7, 12, 20, 32, 48];
   const [zoom, setZoom] = useState(2);
   const [recordingDesk, setRecordingDesk] = useState(false);
   useEffect(() => { if (!open) setRecordingDesk(false); }, [open]);
   const [cursor, setCursor] = useState(0);
-  const [format, setFormat] = useState<VideoFormat>('short');
+  const [format, setFormat] = useState<VideoFormat>(edition?.format === 'documentary' ? 'long' : 'short');
   const profile = videoFormats[format];
-  const maxFrames = profile.minutes * 60 * FPS;
+  const limitSeconds = edition ? limits[edition.format] : profile.minutes * 60;
+  const maxFrames = limitSeconds * FPS;
   const maxBytes = profile.totalMB * 1024 * 1024;
   const [order, setOrder] = useState<number[]>();
   const [excluded, setExcluded] = useState<number[]>([]);
@@ -124,6 +127,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
   const [draftError, setDraftError] = useState('');
   const [retryLoad, setRetryLoad] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [reuseSource,setReuseSource] = useState<'story'|Format>('story');
   const [takes, setTakes] = useState<Record<number, Take>>({});
   const [startTrim, setStartTrim] = useState('0');
   const [endTrim, setEndTrim] = useState('0');
@@ -243,7 +247,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
     (async () => {
       try {
         const expected = await fingerprint(currentFingerprint);
-        const stored = await api.getEditSession<SavedCut>(project.id, 'timeline', scriptId);
+        const stored = edition ? await api.getEditionDraft<SavedCut>(project.id, edition.format, edition.token) : await api.getEditSession<SavedCut>(project.id, 'timeline', scriptId);
         if (cancelled) return;
         if (stored && stored.data.fingerprint === expected) {
           const d = stored.data;
@@ -258,7 +262,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
             restored[t.shot_number] = { original, file: edited, originalSeconds: t.original_seconds, seconds: t.seconds,
               narration: byNumber.get(t.shot_number)!.narration };
           }
-          setFormat(d.format); setOrder(d.order ?? undefined); setExcluded(d.excluded); setHolds(d.holds); setTakes(restored);
+          if (!edition) setFormat(d.format); setOrder(d.order ?? undefined); setExcluded(d.excluded); setHolds(d.holds); setTakes(restored);
           setDraftStatus('Saved timeline restored. Render the current cut before publishing.');
         } else {
           setDraftStatus(stored ? 'The saved timeline belongs to an older scene revision. Review the new cut before saving over it.' : 'No saved timeline yet.');
@@ -289,13 +293,33 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
         saved.push({ shot_number: scene.shot_number, original_seconds: original.seconds, seconds: edited?.seconds ?? original.seconds,
           original: await toBase64(new Blob([original.wav], { type: "audio/wav" })), edited: edited ? await toBase64(new Blob([edited.wav], { type: "audio/wav" })) : null });
       }
-      await api.saveEditSession(project.id, 'timeline', script.id, { format, order: order ?? null, excluded, holds, takes: saved,
-        fingerprint: await fingerprint(currentFingerprint) } satisfies SavedCut);
+      const draft = { format, order: order ?? null, excluded, holds, takes: saved,
+        fingerprint: await fingerprint(currentFingerprint) } satisfies SavedCut;
+      if(edition) await api.saveEditionDraft(project.id,edition.format,edition.token,script.id,draft);
+      else await api.saveEditSession(project.id,'timeline',script.id,draft);
       setDraftStatus(renderRevision.current === revision ? 'Timeline and recordings saved to your private project.' : 'Earlier cut saved; your newer changes still need to be saved.');
     } catch (e) {
       setDraftError(e instanceof Error ? e.message : 'Could not save the timeline.');
       setDraftStatus('Your unsaved edits are still here.');
     } finally { setSaving(false); }
+  };
+  const reuseTakes = async () => {
+    if(!edition) return;
+    setWorking('Checking saved recordings…');setError('');
+    try {
+      const matching=await api.reuseEditionTakes<SavedTake>(project.id,edition.format,edition.token,reuseSource);
+      const additions:Record<number,Take>={};
+      for(const t of matching){
+        const scene=byNumber.get(t.shot_number);
+        if(!scene||validTake(scene))continue;
+        const original=fromBase64(t.original,`scene-${t.shot_number}-voice.wav`);
+        const file=t.edited?fromBase64(t.edited,`scene-${t.shot_number}-trimmed.wav`):original;
+        additions[t.shot_number]={original,file,originalSeconds:t.original_seconds,seconds:t.seconds,narration:scene.narration};
+      }
+      if(!Object.keys(additions).length){setCutNotice('No matching unused recordings found.');return;}
+      setTakes(old=>({...old,...additions}));cutsChanged();
+      setCutNotice(`Copied ${Object.keys(additions).length} matching recordings. Save this edition to keep them.`);
+    }catch(e){setError(e instanceof Error?e.message:'Could not reuse recordings.');}finally{setWorking('');}
   };
   const loadTake = async (file: File, scene: ProductionShot) => {
     setError('');
@@ -341,7 +365,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
         return take ? [[s.shot_number, take.file] as const] : [];
       }));
       const cut: CutScene[] = selected.map(s => [s.shot_number, holds[s.shot_number] ?? null]);
-      const zip = await api.downloadRecordingKit(project.id, 1, selected.length, count ? files : undefined, format, cut);
+      const zip = edition ? await api.renderEdition(project.id,edition.format,edition.token,cut,count?files:undefined) : await api.downloadRecordingKit(project.id, 1, selected.length, count ? files : undefined, format, cut);
       if (revision !== renderRevision.current) return;
       setResult({ zip });
       const mp4 = await kitVideo(zip, format, count > 0);
@@ -406,11 +430,11 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
           </p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <label className="text-sm"><span className="sr-only">Video format</span>
+          {edition ? <span className="meta">{formatName[edition.format]} · {profile.aspect} · {limitSeconds}s with credits</span> : <label className="text-sm"><span className="sr-only">Video format</span>
             <select className="field" value={format} onChange={e => { setFormat(e.target.value as VideoFormat); cutsChanged(); }} disabled={busy}>
               {(Object.keys(videoFormats) as VideoFormat[]).map(id => <option key={id} value={id}>{videoFormats[id].label} ({videoFormats[id].aspect})</option>)}
             </select>
-          </label>
+          </label>}
           <button className="btn" disabled={!scenes.length} onClick={() => saveBlob(
             new Blob([sceneScript(pkg?.title || project.title, scenes)], { type: 'text/plain;charset=utf-8' }),
             project.working_slug + '-scene-scripts.txt',
@@ -438,7 +462,8 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
       {working && <p role="status" className="meta">{working}</p>}
       {!scenes.length && <Alert tone="warn">Include at least one scene to make a cut.</Alert>}
 
-      {!localOnly && <RenderHistory key={project.id} projectId={project.id} disabled={busy} />}
+      {edition && <div className="flex flex-wrap items-center gap-2"><label className="text-sm">Reuse recordings from <select aria-label="Saved recording source" className="field" value={reuseSource} onChange={e=>setReuseSource(e.target.value as 'story'|Format)} disabled={busy}><option value="story">Original story timeline</option>{(['documentary','short','reel'] as Format[]).filter(f=>f!==edition.format).map(f=><option key={f} value={f}>{formatName[f]}</option>)}</select></label><button className="btn" disabled={busy} onClick={reuseTakes}>Copy matching recordings</button><p className="meta">Copies only matching scenes without replacing this edition's takes.</p></div>}
+      {!edition && !localOnly && <RenderHistory key={project.id} projectId={project.id} disabled={busy} />}
 
       <div className="cut-main">
         <aside className="cut-bin" aria-label="Scene bin">
@@ -517,7 +542,17 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
               if (!preview.current) return;
               preview.current.currentTime = playback.nextUnplayed;
               preview.current.play().catch(() => setCutNotice('Use the video player’s Play button to continue review.'));
-            }} onHandoff={() => onPublish(result.video!)}
+            }} handoffLabel={edition?'Download reviewed video':undefined} onHandoff={async () => {
+              if(edition){
+                setWorking('Checking current edition…');
+                try {
+                  const latest=await api.getEditionProduction(project.id,edition.format);
+                  if(latest.token!==edition.token)throw new Error('Sources or visuals changed. Reopen the edition and review a new render.');
+                  onPublish(result.video!);
+                } catch(e){setError(e instanceof Error?e.message:'Could not verify the current edition.');setResult(undefined);}
+                finally{setWorking('');}
+              } else onPublish(result.video!);
+            }}
             onDownload={() => saveBlob(result.zip, project.working_slug + '-' + format + '-cut.zip')} />
             : <button className="btn" onClick={() => saveBlob(result.zip, project.working_slug + '-' + format + '-rough.zip')}>
               Download rough cut
@@ -531,8 +566,9 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
             <p className="meta">{frameLabel(current.start)} → {frameLabel(current.start + current.frames)}{readSeconds > 0 ? " · about " + readSeconds + "s to read" : ""}</p>
           </div><button className="btn-icon" title="Copy narration" aria-label="Copy narration" disabled={!shot.narration?.trim()} onClick={copy}><Copy size={18} aria-hidden /></button></div>
           <p className="cut-narration">{shot.narration.trim() || "No narration written for this scene."}</p>
-          <button className="btn-text" disabled={busy} onClick={() => onScript(shot)}>Edit narration in Script</button>
+          <button className="btn-text" disabled={busy} onClick={() => onScript(shot)}>{edition?'Open shared story script & visuals':'Edit narration in Script'}</button>
           <div className="cut-tools" key={'scene-resources-' + number}>
+            {edition ? <p className="meta">Visuals are reused from the story. Change them in Script, then reopen this edition to review the new picture.</p> : <>
             <CommonsSearch projectId={project.id} disabled={busy} replacing={!!shot.media_asset} inline
               onStage={title => onStageVisual(number, title)} />
             <label className="block">
@@ -551,6 +587,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
                   if (file) onUploadVisual(number, file, uploadCredit.trim() || undefined);
                 }} />
             </label>
+            </>}
             {shot.media_asset?.source_credit && <p className="meta break-words">{shot.media_asset.source_credit}</p>}
             <details className="cut-citations">
               <summary>Check sources <span className="meta">· {shot.citations.length}</span></summary>
@@ -611,7 +648,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
           <details className="cut-scene-tools">
             <summary>Scene timing and order</summary>
             <div className="flex flex-wrap items-end gap-2">
-              <label className="text-sm">Length (seconds)<input type="number" className="field mt-1 block w-24" min="1" max={profile.minutes * 60}
+              <label className="text-sm">Length (seconds)<input type="number" className="field mt-1 block w-24" min="1" max={limitSeconds}
                   step="any" value={durationText} placeholder={String(Math.max(1, shot.duration_seconds || 0).toFixed(1))}
                   disabled={busy} onChange={e => setDurationText(e.target.value)} /></label>
               <button className="btn" disabled={busy || !durationOk || durationFrames === holds[number]}
@@ -672,7 +709,7 @@ export const VoiceoverTimeline: React.FC<Props> = ({ open, project, script, pkg,
         <p role="status" className="meta">{cutNotice || "Save timeline and voiceover to keep your work. Rendered previews remain temporary."}</p>
         {!!blocked.length && <p className="text-sm text-warn">Fix or leave out scenes needing review: {blocked.map(s => s.shot_number).join(', ')}.</p>}
         {scenes.length > profile.scenes && <p className="text-sm text-warn">This format supports {profile.scenes} scenes. Leave some out or switch formats.</p>}
-        {total > maxFrames && <p className="text-sm text-warn">Trim the cut to {profile.minutes} minutes including credits.</p>}
+        {total > maxFrames && <p className="text-sm text-warn">Trim the cut to {limitSeconds} seconds including credits.</p>}
         {bytes > maxBytes && <p className="text-sm text-warn">Voice takes exceed the {profile.totalMB} MB limit.</p>}
         {unavailable && <p className="text-sm text-warn">The server is missing the tools to render this language.</p>}
         {!!scenes.length && count < scenes.length && <p className="meta">{count ? (scenes.length - count) + " scene(s) will be silent." : "No voiceover yet. You can still render a silent preview."}</p>}

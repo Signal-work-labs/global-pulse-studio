@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { api } from '../api/client';
+import {EditionProduction} from './EditionProduction';
 import { Alert, Empty, Skeleton, saveBlob } from './ui';
 import { Clock, ChevronUp, ChevronDown, ArrowRight, BookOpen } from 'lucide-react';
 import { clockLabel, estimatedSeconds, fitCheckedLines, formats, formatName, limits, stageName } from '../contentDesk';
@@ -39,9 +40,9 @@ function PlaybookEditor({initial, onSaved}: {initial: Playbook; onSaved: (value:
   </section>;
 }
 
-function EditionEditor({project, format, details, initial, playbook, onSaved, onRefresh, onOpenScript}: {
+function EditionEditor({project, format, details, initial, playbook, onSaved, onRefresh, onOpenScript, onProduction}: {
   project: DeskProject; format: Format; details: Editions; initial: Edition; playbook: Playbook;
-  onSaved: (value: Edition)=>void; onRefresh: ()=>void; onOpenScript: ()=>void;
+  onSaved: (value: Edition)=>void; onRefresh: ()=>void; onOpenScript: ()=>void; onProduction: ()=>void;
 }) {
   const [saved, setSaved] = useState(initial);
   const fallbackTitle = project.title.slice(0,200);
@@ -140,6 +141,7 @@ function EditionEditor({project, format, details, initial, playbook, onSaved, on
         <button className="btn" disabled={busy} onClick={()=>save(ids.length?'draft':'idea')}>Save {ids.length?'draft':'idea'}</button>
         <button className="btn btn-primary" disabled={busy||!canReview} onClick={()=>save('ready')}>Record editorial review</button>
         <button className="btn" disabled={busy||dirty||saved.stale||saved.stage!=='ready'} onClick={download}>Download script & sources</button>
+        <button className="btn btn-primary" disabled={busy||dirty||saved.stale||saved.stage!=='ready'} onClick={onProduction}>Open edition video editor</button>
       </div>
       {saved.stage==='ready'&&!saved.stale&&!dirty&&<div className="border-t border-line pt-3 space-y-3">
         <p className="meta">After you actually publish elsewhere, record the date here. This will not upload anything.</p>
@@ -174,6 +176,7 @@ export function ContentDesk({onOpenScript,onNewProject}:{onOpenScript:(id:string
   const [detailError,setDetailError]=useState('');
   const [view,setView]=useState<'editions'|'calendar'|'playbook'>('editions');
   const [reload,setReload]=useState(0);
+  const [production,setProduction]=useState(false);
   const [filter,setFilter]=useState<'all'|Stage>('all');
   const refreshDesk=()=>api.getContentDesk().then(setDesk).catch(e=>setError(message(e)));
   useEffect(()=>{
@@ -188,6 +191,7 @@ export function ContentDesk({onOpenScript,onNewProject}:{onOpenScript:(id:string
   },[projectId,reload]);
   const project=desk?.projects.find(p=>p.id===projectId);
   const entries=(desk?.entries||[]).filter(e=>filter==='all'||e.stage===filter).sort((a,b)=>(a.published_on||a.planned_on||'9999').localeCompare(b.published_on||b.planned_on||'9999'));
+  if(production && projectId) return <EditionProduction key={projectId+format} projectId={projectId} format={format} onBack={()=>{setProduction(false);setReload(n=>n+1);}} onOpenScript={()=>onOpenScript(projectId)}/>;
   return <div className="space-y-6">
     <header className="border-b border-line pb-5">
       <p className="meta uppercase tracking-widest mb-2">Newsroom / editorial planning</p>
@@ -214,7 +218,7 @@ export function ContentDesk({onOpenScript,onNewProject}:{onOpenScript:(id:string
           <div className="border-t border-line pt-3 space-y-1">{formats.map(f=><button key={f} aria-current={format===f?'page':undefined} className={'w-full text-left p-3 rounded-md border '+(format===f?'border-accent bg-raised':'border-transparent hover:bg-raised')} onClick={()=>setFormat(f)}><span className="block font-medium text-sm">{formatName[f]}</span><span className="meta">{details&&loadedFor===projectId?stageName[details.editions[f].stage]:'—'} · {clockLabel(limits[f])} target</span></button>)}</div>
           <p className="meta">Your edits are private. Save drafts before switching editions.</p>
         </aside>
-        <div className="min-w-0">{detailError?<Alert>{detailError} <button className="btn-text" onClick={()=>setReload(n=>n+1)}>Try again</button></Alert>:details&&loadedFor===projectId&&project?<EditionEditor key={projectId+format+reload} project={project} format={format} details={details} initial={details.editions[format]} playbook={playbook} onSaved={value=>{if(currentProject.current===projectId)setDetails(old=>old?{...old,editions:{...old.editions,[format]:value}}:old);void refreshDesk();}} onRefresh={()=>setReload(n=>n+1)} onOpenScript={()=>onOpenScript(projectId)}/>:<Skeleton label="Loading story editions"/>}</div>
+        <div className="min-w-0">{detailError?<Alert>{detailError} <button className="btn-text" onClick={()=>setReload(n=>n+1)}>Try again</button></Alert>:details&&loadedFor===projectId&&project?<EditionEditor key={projectId+format+reload} project={project} format={format} details={details} initial={details.editions[format]} playbook={playbook} onSaved={value=>{if(currentProject.current===projectId)setDetails(old=>old?{...old,editions:{...old.editions,[format]:value}}:old);void refreshDesk();}} onRefresh={()=>setReload(n=>n+1)} onOpenScript={()=>onOpenScript(projectId)} onProduction={()=>setProduction(true)}/>:<Skeleton label="Loading story editions"/>}</div>
       </div>}
   </div>;
 }

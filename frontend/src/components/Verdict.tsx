@@ -16,7 +16,7 @@ export const Verdict: React.FC<Props> = ({ result, sources }) => (
     {result.explanation && <p>{result.explanation}</p>}
     {result.numerical_warning && <p className="text-warn">{result.numerical_warning}</p>}
     {result.detail_warnings?.map((w) => <p key={w} className="text-warn">{w}</p>)}
-    {result.quotes.map((q, i) => (
+    {(result.quotes ?? []).map((q, i) => (
       <blockquote key={i} className="pl-3 border-l border-edge">
         “{q.quote}” <span className="text-muted"><Ext href={sources[q.source_id]?.url}>{sources[q.source_id]?.outlet || q.source_id}</Ext></span>
       </blockquote>
