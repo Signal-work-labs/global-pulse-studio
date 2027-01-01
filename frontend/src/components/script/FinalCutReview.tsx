@@ -10,6 +10,7 @@ interface Props {
   onResumeReview: () => void;
   busy: boolean;
   onHandoff: () => void;
+  handoffLabel?: string;
   onDownload: () => void;
   captionCues?: CaptionCue[];
   captionError?: string;
@@ -22,7 +23,7 @@ interface Props {
 const list = (numbers: number[]) => numbers.slice(0, 12).join(', ') +
   (numbers.length > 12 ? ` and ${numbers.length - 12} more` : '');
 
-export const FinalCutReview: React.FC<Props> = ({ gaps, playback, busy, onHandoff, onDownload, onResumeReview, captionCues, captionError, captionFilename, videoDuration, readPlayhead, onSeekCaption }) => {
+export const FinalCutReview: React.FC<Props> = ({ gaps, playback, busy, onHandoff, handoffLabel = "Continue to Prepare post", onDownload, onResumeReview, captionCues, captionError, captionFilename, videoDuration, readPlayhead, onSeekCaption }) => {
   const [checked, setChecked] = useState<Partial<Record<typeof confirmations[number], boolean>>>({});
   const [unsavedCaptionEdits, setUnsavedCaptionEdits] = useState(false);
   useEffect(() => { if (playback.state !== 'complete') setChecked({}); }, [playback.state]);
@@ -64,7 +65,7 @@ export const FinalCutReview: React.FC<Props> = ({ gaps, playback, busy, onHandof
     </fieldset>
     <div className="flex flex-wrap gap-2">
       <button className="btn" onClick={onDownload}>Download video, captions and credits</button>
-      <button className="btn btn-primary" disabled={!ready} onClick={onHandoff}>Continue to Prepare post</button>
+      <button className="btn btn-primary" disabled={!ready} onClick={onHandoff}>{handoffLabel}</button>
     </div>
     {!ready && <p className="meta">Continue after adding missing media or credits and confirming all checks. This does not certify accuracy or rights.</p>}
   </section>;

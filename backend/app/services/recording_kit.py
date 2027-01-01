@@ -73,8 +73,10 @@ def parse_cut(value: str, max_shots: int) -> list[tuple[int, int | None]]:
 
 
 def make_plan(package, content, first_shot: int, last_shot: int | None, format: KitFormat = "short",
-              *, cut: str | None = None, changed_sources: frozenset[str] | set[str] = frozenset()):
+              *, cut: str | None = None, changed_sources: frozenset[str] | set[str] = frozenset(), duration_limit: int | None = None):
     max_seconds, max_shots, _ = limits(format)
+    if duration_limit is not None:
+        max_seconds = min(max_seconds, duration_limit)
     shots = package.get("shots") or []
     beats = [beat for act in (content.get("acts") or []) for beat in (act.get("beats") or [])]
     if cut is None:
@@ -118,11 +120,11 @@ def make_plan(package, content, first_shot: int, last_shot: int | None, format: 
         raise KitError(f"Review these shots before exporting: {', '.join(map(str, blocked))}. "
                        "Fix changed, missing or disputed sources, unsupported wording, or empty narration.")
     if cursor + CREDIT_FRAMES > max_seconds * render.FPS:
-        raise KitError(f"This selection exceeds {max_seconds // 60} minutes with credits. Choose a shorter shot range.")
+        raise KitError(f"This selection exceeds {max_seconds // 60} minute{'s' if max_seconds != 60 else ''} with credits. Choose a shorter shot range.")
     title = _text(package.get("title")) or "Global Pulse Studio"
     sources = render.cited_sources([scene["shot"] for scene in selected])
     return {"title": title, "scenes": selected, "sources": sources, "pending": pending,
-            "credits_start": cursor, "total": cursor + CREDIT_FRAMES, "format": format, "edited": cut is not None}
+            "credits_start": cursor, "total": cursor + CREDIT_FRAMES, "format": format, "edited": cut is not None, "max_seconds": max_seconds}
 
 
 def _url(value):
@@ -370,6 +372,7 @@ def _assemble_voiceover(ffmpeg: str, plan, takes: dict[int, bytes], path: Path):
         raise KitError("Add recordings only for scenes in this cut." if plan["edited"] else
                        "Add exactly one recording for each selected shot.")
     max_seconds, _, _ = limits(plan["format"])
+    max_seconds = min(max_seconds, plan.get("max_seconds", max_seconds))
     scenes, cursor, silent = [], 0, []
     with path.open("wb") as mix:
         for scene in plan["scenes"]:
@@ -379,7 +382,7 @@ def _assemble_voiceover(ffmpeg: str, plan, takes: dict[int, bytes], path: Path):
                 silent.append(number)
             frames = max(scene["frames"], (len(pcm) + BYTES_PER_FRAME - 1) // BYTES_PER_FRAME)
             if cursor + frames + CREDIT_FRAMES > max_seconds * render.FPS:
-                raise KitError(f"With the recording for shot {number}, this export exceeds {max_seconds // 60} minutes. "
+                raise KitError(f"With the recording for shot {number}, this export exceeds {max_seconds // 60} minute{'s' if max_seconds != 60 else ''}. "
                                "Use a shorter take or a smaller shot range.")
             scenes.append({**scene, "start": cursor, "frames": frames,
                            "audio_seconds": len(pcm) / (SAMPLE_RATE * 2)})

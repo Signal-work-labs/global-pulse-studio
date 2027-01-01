@@ -110,6 +110,26 @@ export const api = {
   async saveDeskEdition(project: string, format: Format, value: EditionInput): Promise<Edition> {
     return handleResponse(await fetch(deskPath(project, format), jsonPut(value)));
   },
+  async getEditionProduction(project: string, format: Format): Promise<{script_id:string;token:string;language:string;script:NarrationScript;package:ProjectProductionPackage}> {
+    return handleResponse(await fetch(deskPath(project,format)+'/production', {cache:'no-store'}));
+  },
+  async getEditionDraft<T>(project:string, format:Format, token:string): Promise<{script_id:string;data:T}|null> {
+    return handleResponse(await fetch(deskPath(project,format)+'/production/draft?'+new URLSearchParams({token}), {cache:'no-store'}));
+  },
+  async saveEditionDraft<T>(project:string, format:Format, token:string, scriptId:string, data:T):Promise<void> {
+    const res=await fetch(deskPath(project,format)+'/production/draft?'+new URLSearchParams({token}),jsonPut({script_id:scriptId,data}));
+    if(!res.ok)throw await apiError(res);
+  },
+  async reuseEditionTakes<T>(project:string, format:Format, token:string, source:'story'|Format):Promise<T[]> {
+    return handleResponse(await fetch(deskPath(project,format)+'/production/reuse?'+new URLSearchParams({token,source}),{cache:'no-store'}));
+  },
+  async renderEdition(project:string, format:Format, token:string, cut:CutScene[], takes?:Record<number,File>):Promise<Blob> {
+    const body=takes?new FormData():undefined;
+    if(body&&takes)for(const [shot,file] of Object.entries(takes))body.append(shot,file);
+    const res=await fetch(deskPath(project,format)+'/production/render?'+new URLSearchParams({token,cut:JSON.stringify(cut)}),{method:'POST',body});
+    if(!res.ok)throw await apiError(res);
+    return res.blob();
+  },
   async getPlaybook(): Promise<Playbook> { return handleResponse(await fetch(`${API_BASE}/content-desk/playbook`)); },
   async savePlaybook(value: Playbook): Promise<Playbook> { return handleResponse(await fetch(`${API_BASE}/content-desk/playbook`, jsonPut(value))); },
   async exportDeskEdition(project: string, format: Format): Promise<Blob> {

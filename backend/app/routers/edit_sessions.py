@@ -100,18 +100,19 @@ def wav_bytes(value: str, duration: float) -> int:
         raise problem(422, "A recording is invalid. Use a valid mono PCM WAV of 8 MiB or less.") from None
 
 
-def valid_data(panel: Panel, payload: Envelope, script: Script) -> dict:
+def valid_data(panel: Panel, payload: Envelope, script: Script, *, allowed_shots: set[int] | None = None) -> dict:
     try:
         draft = (Cut if panel == "timeline" else Post).model_validate(payload.data)
     except ValidationError:
         raise problem(422, "Draft fields or sizes are invalid.") from None
     if isinstance(draft, Cut):
         shots = sum(len(a.get("beats", [])) for a in script.content.get("acts", []))
+        allowed = allowed_shots if allowed_shots is not None else set(range(1, shots + 1))
         takes = [t.shot_number for t in draft.takes]
         for ids in (draft.order or [], draft.excluded, list(draft.holds), takes):
-            if len(ids) != len(set(ids)) or any(not 1 <= i <= shots for i in ids):
+            if len(ids) != len(set(ids)) or any(i not in allowed for i in ids):
                 raise problem(422, "The draft contains unknown or repeated scenes.")
-        if draft.order is not None and len(draft.order) != shots:
+        if draft.order is not None and len(draft.order) != len(allowed):
             raise problem(422, "Scene order must contain each script scene.")
         raw_size = 0
         for take in draft.takes:
